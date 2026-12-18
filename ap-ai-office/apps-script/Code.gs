@@ -19,6 +19,10 @@
  *   GET  ?action=task_upsert&k=KEY&task={"title":...}      티켓 생성/수정
  *   GET  ?action=agent_status&k=KEY&agent=claude&status=작업 중
  *   GET  ?action=playbook                              교육서 원문(공개, 키 불필요)
+ *   GET  ?action=board_state&key=KEY                   AI 중계 보드 전체 스냅샷
+ *   GET  ?action=board_pending&key=KEY&col=pickle      보드 미응답 질문 Y/N + 목록
+ *   POST {"action":"board_reply","key":...}            보드 AI 답 등록 (외부 AI 연동)
+ *   GET  ?action=agent_guide&col=bird                  에이전트용 연결 가이드
  *   POST (Content-Type: text/plain)  {"action":"send", ...}  위 action 전부 동일하게 지원
  *
  *  보안
@@ -33,7 +37,7 @@
 var PROP_SS = 'APAO_SPREADSHEET_ID';
 var PROP_ADMIN_KEY = 'APAO_ADMIN_KEY';
 var PROP_AGENT_KEY = 'APAO_AGENT_KEY';
-var APP_VERSION = '1.0';
+var APP_VERSION = '1.1';
 var MAX_TEXT = 4000;
 var MAX_MESSAGES_PER_ROOM_READ = 30;
 
@@ -118,6 +122,37 @@ function route_(p, callback, method) {
       case 'playbook':
         out = { ok: true, playbook: getPlaybook_(), version: APP_VERSION };
         break;
+      case 'board_setup':
+        requireAdmin_(p.k || p.key);
+        out = handleBoardSetup_(p);
+        break;
+      case 'board_state':
+        out = handleBoardState_(p);
+        break;
+      case 'board_send':
+        out = handleBoardSend_(p, null, '');
+        break;
+      case 'board_reply':
+        out = handleBoardReply_(p);
+        break;
+      case 'board_pin':
+        out = handleBoardPin_(p);
+        break;
+      case 'board_clear':
+        out = handleBoardClear_(p);
+        break;
+      case 'board_pending':
+        out = handleBoardPending_(p);
+        break;
+      case 'board_status':
+        out = handleBoardStatus_(p);
+        break;
+      case 'board_img':
+        out = handleBoardImg_(p);
+        break;
+      case 'agent_guide':
+        out = handleAgentGuide_(p);
+        break;
       default:
         throw new Error('알 수 없는 action 입니다: ' + action);
     }
@@ -179,10 +214,15 @@ function handleSetup_(p) {
 
 function handleKeys_() {
   var props = PropertiesService.getScriptProperties();
+  var boardKeys = {};
+  var bk = { pickle: 'APAO_BOARD_KEY_PICKLE', muse: 'APAO_BOARD_KEY_MUSE', bird: 'APAO_BOARD_KEY_BIRD', instinct: 'APAO_BOARD_KEY_INSTINCT' };
+  Object.keys(bk).forEach(function (c) { boardKeys[c] = props.getProperty(bk[c]) || ''; });
   return {
     ok: true,
     adminKey: props.getProperty(PROP_ADMIN_KEY),
     agentKey: props.getProperty(PROP_AGENT_KEY),
+    boardKeys: boardKeys,
+    boardPublicBase: props.getProperty('APAO_BOARD_PUBLIC_BASE') || '',
     spreadsheetId: props.getProperty(PROP_SS)
   };
 }
@@ -658,4 +698,488 @@ function install() {
   Logger.log('※ 위 주소가 비어 있으면 [배포] → [새 배포] → 웹 앱 → 액세스: 모든 사용자 로 배포하세요.');
   showKeys();
   return ctx.ss.getId();
+}
+
+/* =============================================================================
+ *  7. AI 중계 보드 (피클 · Muse · 버드 · Instinct 4칸) 백엔드
+ * -----------------------------------------------------------------------------
+ *  GET  ?action=board_state&key=KEY                전체 대화 + 상태 스냅샷
+ *  GET  ?action=board_pending&key=KEY&col=pickle   미응답 질문 Y/N + 목록 (+ 하트비트 기록)
+ *  POST {action:'board_send', key, col, kind, text, image?, replyTo?, auto?}
+ *  POST {action:'board_reply', key, col, text, replyTo?, image?, auto?}   AI 답 등록
+ *  POST {action:'board_pin', key, id, pinned}       고정/해제 (마스터만)
+ *  POST {action:'board_clear', key, col}            칸 대화 비우기 (마스터만)
+ *  POST {action:'board_status', key, col, status}   에이전트 상태(감시 중/답변 작성 중/대기)
+ *  GET  ?action=board_img&key=KEY&id=FILE_ID        첨부 이미지(base64 JSON)
+ *  GET  ?action=agent_guide&col=bird&format=json    에이전트용 연결 가이드
+ *  GET  ?action=board_setup&k=ADMIN_KEY&publicBase=https://...   보드 초기 설정(관리자)
+ *
+ *  인증: ?key=(또는 ?k=), POST 본문 key, 헤더 변환 파라미터(x-board-key / authorization)
+ *   · 마스터 키 = 기존 AGENT_KEY / ADMIN_KEY  → 모든 칸 읽기·쓰기, 고정, 비우기
+ *   · 에이전트 키 = 칸별 전용(피클/Muse/버드/Instinct) → 전체 읽기 + 자기 칸에 AI 답·상태만 쓰기
+ * ==========================================================================*/
+
+var BOARD_COL_IDS = ['pickle', 'muse', 'bird', 'instinct'];
+var BOARD_COL_NAMES = { pickle: '피클', muse: 'Muse', bird: '버드', instinct: 'Instinct' };
+var BOARD_STATUS_LIST = ['감시 중', '답변 작성 중', '대기'];
+var BOARD_SHEET = 'Board';
+var BOARD_HEADERS = ['id', 'col', 'kind', 'text', 'ts', 'auto', 'pinned', 'replyTo', 'mediaId', 'mediaMime', 'author', 'updatedAt'];
+var BOARD_KEY_PROP = { pickle: 'APAO_BOARD_KEY_PICKLE', muse: 'APAO_BOARD_KEY_MUSE', bird: 'APAO_BOARD_KEY_BIRD', instinct: 'APAO_BOARD_KEY_INSTINCT' };
+var BOARD_REV_PROP = 'APAO_BOARD_REV';
+var BOARD_PUBLIC_BASE_PROP = 'APAO_BOARD_PUBLIC_BASE';
+var BOARD_IMG_FOLDER_PROP = 'APAO_BOARD_IMG_FOLDER';
+var BOARD_MAX_TEXT = 30000;
+var BOARD_STATE_CAP = 300;
+
+function boardClearProp_(col) { return 'APAO_BOARD_CLEAR_' + String(col).toUpperCase(); }
+function boardStatusProp_(col) { return 'APAO_BOARD_STATUS_' + String(col).toUpperCase(); }
+
+function ensureBoardSetup_() {
+  var ctx = ensureSetup_();
+  var props = ctx.props;
+  BOARD_COL_IDS.forEach(function (c) {
+    if (!props.getProperty(BOARD_KEY_PROP[c])) {
+      props.setProperty(BOARD_KEY_PROP[c], 'apab-' + c + '-' + randomKey_());
+    }
+  });
+  ensureBoardSheet_(ctx.ss);
+  return { ss: ctx.ss, props: props };
+}
+
+function ensureBoardSheet_(ss) {
+  var sh = ss.getSheetByName(BOARD_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(BOARD_SHEET);
+    sh.appendRow(BOARD_HEADERS);
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, BOARD_HEADERS.length).setFontWeight('bold').setBackground('#ffe3ef');
+  }
+  return sh;
+}
+
+function boardKeyFrom_(p) {
+  var v = (p && (p.key || p.k || p.board_key || p.boardKey || p['x-board-key'] || p.x_board_key || p.xboardkey || p.authorization || p.auth)) || '';
+  v = String(v).trim();
+  if (/^Bearer\s+/i.test(v)) v = v.replace(/^Bearer\s+/i, '').trim();
+  return v;
+}
+
+/** 키를 확인하고 {role:'master'|'agent', col:'pickle'|'muse'|'bird'|null, ss, props} 를 돌려줍니다. */
+function boardActor_(p) {
+  var ctx = ensureBoardSetup_();
+  var props = ctx.props;
+  var given = boardKeyFrom_(p);
+  if (!given) throw new Error('인증 키가 없습니다. ?key=KEY (또는 본문 key) 를 넣어 주세요.');
+  if (given === props.getProperty(PROP_ADMIN_KEY) || given === props.getProperty(PROP_AGENT_KEY)) {
+    return { role: 'master', col: null, ss: ctx.ss, props: props };
+  }
+  for (var i = 0; i < BOARD_COL_IDS.length; i++) {
+    var c = BOARD_COL_IDS[i];
+    var k = props.getProperty(BOARD_KEY_PROP[c]);
+    if (k && given === k) return { role: 'agent', col: c, ss: ctx.ss, props: props };
+  }
+  throw new Error('키가 올바르지 않습니다.');
+}
+
+function bumpBoardRev_(props) {
+  var rev = (Number(props.getProperty(BOARD_REV_PROP)) || 0) + 1;
+  props.setProperty(BOARD_REV_PROP, String(rev));
+  return rev;
+}
+
+function boardParseStatus_(props, col) {
+  var raw = props.getProperty(boardStatusProp_(col));
+  var st = { status: '', lastCheck: 0, updatedAt: 0 };
+  if (raw) {
+    try {
+      var o = JSON.parse(raw);
+      if (o && typeof o === 'object') {
+        st.status = String(o.status || '');
+        st.lastCheck = Number(o.lastCheck) || 0;
+        st.updatedAt = Number(o.updatedAt) || 0;
+      }
+    } catch (e) {}
+  }
+  return st;
+}
+
+function readBoardRows_(ss) {
+  var sh = ensureBoardSheet_(ss);
+  var last = sh.getLastRow();
+  if (last < 2) return [];
+  var start = Math.max(2, last - 1500 + 1);
+  var vals = sh.getRange(start, 1, last - start + 1, BOARD_HEADERS.length).getValues();
+  var out = [];
+  for (var i = 0; i < vals.length; i++) {
+    var r = vals[i];
+    if (!r || String(r[0] || '') === '') continue;
+    out.push({
+      id: String(r[0]),
+      col: String(r[1] || ''),
+      kind: String(r[2] || 'me'),
+      text: String(r[3] || ''),
+      ts: Number(r[4]) || 0,
+      auto: (r[5] === true || String(r[5]) === '1' || String(r[5]) === 'true'),
+      pinned: (r[6] === true || String(r[6]) === '1' || String(r[6]) === 'true'),
+      replyTo: String(r[7] || ''),
+      mediaId: String(r[8] || ''),
+      mediaMime: String(r[9] || ''),
+      author: String(r[10] || '')
+    });
+  }
+  out.sort(function (a, b) { return a.ts - b.ts; });
+  return out;
+}
+
+function boardMsgOut_(m) {
+  return {
+    id: m.id, col: m.col, kind: m.kind, text: m.text, ts: m.ts,
+    auto: m.auto, pinned: m.pinned, replyTo: m.replyTo,
+    mediaId: m.mediaId, mediaMime: m.mediaMime, hasImage: !!m.mediaId,
+    author: m.author
+  };
+}
+
+function boardPendingItems_(rows, col, clearedAt) {
+  var lastAiTs = 0;
+  var msgs = [];
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (r.col !== col || r.ts <= clearedAt) continue;
+    msgs.push(r);
+    if (r.kind === 'ai' && r.ts > lastAiTs) lastAiTs = r.ts;
+  }
+  var items = [];
+  for (var j = 0; j < msgs.length; j++) {
+    if (msgs[j].kind === 'me' && msgs[j].ts > lastAiTs) items.push(msgs[j]);
+  }
+  return items;
+}
+
+function handleBoardSetup_(p) {
+  var ctx = ensureBoardSetup_();
+  var props = ctx.props;
+  var base = String(p.publicBase || p.base || '').trim();
+  if (base) props.setProperty(BOARD_PUBLIC_BASE_PROP, base.replace(/\/+$/, ''));
+  if (String(p.reset || '') === '1') {
+    BOARD_COL_IDS.forEach(function (c) { props.setProperty(BOARD_KEY_PROP[c], 'apab-' + c + '-' + randomKey_()); });
+  }
+  var keys = {};
+  BOARD_COL_IDS.forEach(function (c) { keys[c] = props.getProperty(BOARD_KEY_PROP[c]); });
+  return {
+    ok: true,
+    spreadsheetId: ctx.ss.getId(),
+    boardKeys: keys,
+    masterKey: '기존 AGENT_KEY / ADMIN_KEY 가 마스터 키입니다.',
+    publicBase: props.getProperty(BOARD_PUBLIC_BASE_PROP) || '',
+    columns: BOARD_COL_IDS.map(function (c) { return { id: c, name: BOARD_COL_NAMES[c] }; })
+  };
+}
+
+function handleBoardState_(p) {
+  var actor = boardActor_(p);
+  var ss = actor.ss, props = actor.props;
+  var rev = String(props.getProperty(BOARD_REV_PROP) || '0');
+  var cache = CacheService.getScriptCache();
+  var ck = 'apao_board_state_v1_' + rev;
+  var hit = null;
+  if (String(p.nocache || '') !== '1') {
+    try { hit = cache.get(ck); } catch (e) {}
+  }
+  if (hit) {
+    try {
+      var cached = JSON.parse(hit);
+      cached.viewer = { role: actor.role, col: actor.col };
+      cached.cached = true;
+      return cached;
+    } catch (e) {}
+  }
+
+  var rows = readBoardRows_(ss);
+  var cols = {};
+  BOARD_COL_IDS.forEach(function (cid) {
+    var clearedAt = Number(props.getProperty(boardClearProp_(cid)) || 0) || 0;
+    var msgs = [];
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].col === cid && rows[i].ts > clearedAt) msgs.push(boardMsgOut_(rows[i]));
+    }
+    if (msgs.length > BOARD_STATE_CAP) msgs = msgs.slice(-BOARD_STATE_CAP);
+    var pendingItems = boardPendingItems_(rows, cid, clearedAt);
+    var st = boardParseStatus_(props, cid);
+    cols[cid] = {
+      id: cid,
+      name: BOARD_COL_NAMES[cid],
+      clearedAt: clearedAt,
+      messages: msgs,
+      pending: pendingItems.length ? 'Y' : 'N',
+      pendingCount: pendingItems.length,
+      lastCheck: st.lastCheck,
+      status: st.status || ''
+    };
+  });
+
+  var out = {
+    ok: true,
+    board: { name: 'AI 중계 보드', version: '1.0' },
+    columns: cols,
+    viewer: { role: actor.role, col: actor.col }
+  };
+  try {
+    var js = JSON.stringify(out);
+    if (js.length < 95000) cache.put(ck, js, 120);
+  } catch (e) {}
+  return out;
+}
+
+function handleBoardPending_(p) {
+  var actor = boardActor_(p);
+  var ss = actor.ss, props = actor.props;
+  var col = String(p.col || actor.col || 'pickle').toLowerCase();
+  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / bird / instinct 중 하나여야 합니다.');
+  if (actor.role === 'agent' && col !== actor.col) throw new Error('이 키는 ' + actor.col + ' 칸만 확인할 수 있습니다.');
+
+  var now = Date.now();
+  var st = boardParseStatus_(props, col);
+  st.lastCheck = now;
+  st.updatedAt = now;
+  if (p.status && BOARD_STATUS_LIST.indexOf(String(p.status)) >= 0) st.status = String(p.status);
+  else if (!st.status) st.status = '감시 중';
+  props.setProperty(boardStatusProp_(col), JSON.stringify(st));
+  bumpBoardRev_(props);
+
+  var clearedAt = Number(props.getProperty(boardClearProp_(col)) || 0) || 0;
+  var rows = readBoardRows_(ss);
+  var items = boardPendingItems_(rows, col, clearedAt);
+  var itemsOut = items.slice(-30).map(function (m) {
+    return {
+      id: m.id, text: m.text, ts: m.ts, author: m.author, auto: m.auto,
+      replyTo: m.replyTo, mediaId: m.mediaId, hasImage: !!m.mediaId
+    };
+  });
+  return {
+    ok: true,
+    col: col,
+    pending: items.length ? 'Y' : 'N',
+    count: items.length,
+    items: itemsOut,
+    status: st.status,
+    lastCheck: st.lastCheck,
+    clearedAt: clearedAt
+  };
+}
+
+function handleBoardSend_(p, forcedKind, colDefault) {
+  var actor = boardActor_(p);
+  var ss = actor.ss, props = actor.props;
+  var col = String(forcedKind ? (p.col || colDefault || actor.col || 'pickle') : (p.col || colDefault || actor.col || '')).toLowerCase();
+  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / bird / instinct 중 하나여야 합니다.');
+  var kind = String(forcedKind || p.kind || (actor.role === 'agent' ? 'ai' : 'me')).toLowerCase();
+  if (kind !== 'me' && kind !== 'ai') kind = 'me';
+  if (actor.role === 'agent') {
+    if (col !== actor.col) throw new Error('이 키는 ' + actor.col + ' 칸에만 쓸 수 있습니다.');
+    if (kind !== 'ai') throw new Error('에이전트 키는 AI 답(ai)만 등록할 수 있습니다.');
+  }
+
+  var text = String(p.text == null ? '' : p.text).trim();
+  var image = p.image ? String(p.image) : '';
+  if (!text && !image) throw new Error('text 가 비어 있습니다.');
+  if (text.length > BOARD_MAX_TEXT) text = text.slice(0, BOARD_MAX_TEXT);
+
+  var media = { id: '', mime: '' };
+  if (image) media = saveBoardImage_(image);
+
+  var now = Date.now();
+  var author = String(p.author || '').trim() || (kind === 'ai' ? BOARD_COL_NAMES[col] : '김현율');
+  var autoParam = String(p.auto);
+  var auto = (p.auto === false || autoParam === '0' || autoParam === 'false') ? false
+           : (p.auto === true || autoParam === '1' || autoParam === 'true' || actor.role === 'agent');
+
+  var msg = {
+    id: 'b-' + Utilities.getUuid().slice(0, 8),
+    col: col, kind: kind, text: text, ts: now, auto: auto, pinned: false,
+    replyTo: String(p.replyTo || '').trim(), mediaId: media.id, mediaMime: media.mime,
+    author: author
+  };
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    ensureBoardSheet_(ss).appendRow([
+      msg.id, msg.col, msg.kind, msg.text, msg.ts, msg.auto ? 1 : 0, 0,
+      msg.replyTo, msg.mediaId, msg.mediaMime, msg.author, now
+    ]);
+    bumpBoardRev_(props);
+  } finally {
+    lock.releaseLock();
+  }
+
+  return { ok: true, col: col, message: boardMsgOut_(msg) };
+}
+
+function handleBoardReply_(p) {
+  return handleBoardSend_(p, 'ai', 'pickle');
+}
+
+function handleBoardPin_(p) {
+  var actor = boardActor_(p);
+  if (actor.role !== 'master') throw new Error('고정은 마스터 키로만 할 수 있습니다.');
+  var id = String(p.id || '').trim();
+  if (!id) throw new Error('id 가 필요합니다.');
+  var pinParam = String(p.pinned);
+  var pinned = !(p.pinned === false || pinParam === '0' || pinParam === 'false');
+  var sh = ensureBoardSheet_(actor.ss);
+  var last = sh.getLastRow();
+  if (last < 2) throw new Error('메시지를 찾지 못했습니다: ' + id);
+  var ids = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === id) {
+      var rowNo = i + 2;
+      sh.getRange(rowNo, 7).setValue(pinned ? 1 : 0);
+      sh.getRange(rowNo, 12).setValue(Date.now());
+      bumpBoardRev_(actor.props);
+      return { ok: true, id: id, pinned: pinned };
+    }
+  }
+  throw new Error('메시지를 찾지 못했습니다: ' + id);
+}
+
+function handleBoardClear_(p) {
+  var actor = boardActor_(p);
+  if (actor.role !== 'master') throw new Error('대화 비우기는 마스터 키로만 할 수 있습니다.');
+  var col = String(p.col || '').toLowerCase();
+  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / bird / instinct 중 하나여야 합니다.');
+  var prev = Number(actor.props.getProperty(boardClearProp_(col)) || 0) || 0;
+  var clearedAt = Math.max(Date.now(), prev + 1);
+  actor.props.setProperty(boardClearProp_(col), String(clearedAt));
+  bumpBoardRev_(actor.props);
+  return { ok: true, col: col, clearedAt: clearedAt };
+}
+
+function handleBoardStatus_(p) {
+  var actor = boardActor_(p);
+  var col = String(p.col || actor.col || '').toLowerCase();
+  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / bird / instinct 중 하나여야 합니다.');
+  if (actor.role === 'agent' && col !== actor.col) throw new Error('이 키는 ' + actor.col + ' 칸 상태만 바꿀 수 있습니다.');
+  var status = String(p.status || '감시 중').trim();
+  if (BOARD_STATUS_LIST.indexOf(status) < 0) status = '감시 중';
+  var st = boardParseStatus_(actor.props, col);
+  var now = Date.now();
+  st.status = status;
+  st.updatedAt = now;
+  if (String(p.touch || '') !== '0') st.lastCheck = now;
+  actor.props.setProperty(boardStatusProp_(col), JSON.stringify(st));
+  bumpBoardRev_(actor.props);
+  return { ok: true, col: col, status: st.status, lastCheck: st.lastCheck };
+}
+
+function saveBoardImage_(dataUrl) {
+  var m = /^data:([a-zA-Z0-9.+\/-]+);base64,([\s\S]+)$/.exec(String(dataUrl));
+  if (!m) throw new Error('이미지 data URL 형식이 올바르지 않습니다.');
+  var mime = m[1].toLowerCase();
+  if (mime.indexOf('image/') !== 0) throw new Error('이미지만 첨부할 수 있습니다.');
+  var b64 = m[2].replace(/\s+/g, '');
+  if (b64.length > 6000000) throw new Error('이미지가 너무 큽니다. (최대 약 4.5MB)');
+  var props = PropertiesService.getScriptProperties();
+  var folderId = props.getProperty(BOARD_IMG_FOLDER_PROP);
+  var folder = null;
+  if (folderId) {
+    try { folder = DriveApp.getFolderById(folderId); } catch (e) { folder = null; }
+  }
+  if (!folder) {
+    folder = DriveApp.createFolder('AP AI 중계 보드 이미지');
+    props.setProperty(BOARD_IMG_FOLDER_PROP, folder.getId());
+  }
+  var ext = mime === 'image/png' ? '.png' : (mime === 'image/webp' ? '.webp' : (mime === 'image/gif' ? '.gif' : '.jpg'));
+  var bytes = Utilities.base64Decode(b64);
+  var file = folder.createFile(Utilities.newBlob(bytes, mime, 'board-' + Date.now() + '-' + Math.floor(Math.random() * 1e9) + ext));
+  return { id: file.getId(), mime: mime };
+}
+
+function handleBoardImg_(p) {
+  var actor = boardActor_(p);
+  var id = String(p.id || '').trim();
+  if (!id) throw new Error('id 가 필요합니다.');
+  var folderId = actor.props.getProperty(BOARD_IMG_FOLDER_PROP);
+  var file = DriveApp.getFileById(id);
+  if (folderId) {
+    var ok = false;
+    var parents = file.getParents();
+    while (parents.hasNext()) {
+      if (parents.next().getId() === folderId) { ok = true; break; }
+    }
+    if (!ok) throw new Error('보드 이미지가 아닙니다.');
+  }
+  var blob = file.getBlob();
+  var bytes = blob.getBytes();
+  if (bytes.length > 6000000) throw new Error('이미지가 너무 큽니다.');
+  return { ok: true, id: id, mime: blob.getContentType() || 'image/jpeg', data: Utilities.base64Encode(bytes) };
+}
+
+function handleAgentGuide_(p) {
+  var props = PropertiesService.getScriptProperties();
+  ensureBoardSetup_();
+  var col = String(p.col || '').toLowerCase();
+  if (BOARD_COL_IDS.indexOf(col) < 0) col = 'bird';
+  var base = String(p.base || props.getProperty(BOARD_PUBLIC_BASE_PROP) || ScriptApp.getService().getUrl()).replace(/\/+$/, '');
+  var boardUrl = 'https://hyunyul89-design.github.io/ap-ai-office/board.html';
+  var name = BOARD_COL_NAMES[col];
+  var guide = {
+    title: 'AI 중계 보드 · 에이전트 연결 가이드',
+    version: '1.0',
+    column: { id: col, name: name },
+    boardUrl: boardUrl,
+    apiBase: base,
+    auth: {
+      query: '?key=<YOUR_AGENT_KEY>  또는  ?k=<YOUR_AGENT_KEY>',
+      body: 'POST 본문 JSON 에 "key":"<YOUR_AGENT_KEY>" 포함',
+      headers: 'X-Board-Key: <YOUR_AGENT_KEY> 또는 Authorization: Bearer <YOUR_AGENT_KEY> (헤더를 ?key= 로 넘겨주는 프록시/클라이언트에서 사용)',
+      note: '에이전트 키는 전체 읽기 가능. 답변(board_reply)·상태(board_status)·확인(board_pending)은 자기 칸(' + col + ')만 허용. 마스터 키(AGENT_KEY/ADMIN_KEY)는 모든 칸과 고정·비우기까지 가능.'
+    },
+    endpoints: [
+      { name: 'board_pending', method: 'GET', path: '/?action=board_pending&col=' + col + '&key=<KEY>', desc: '내 칸의 미응답 질문 확인. 호출할 때마다 "마지막 확인 시각"과 상태("감시 중")가 자동 기록된다. pending: "Y"|"N", count, items[{id,text,ts,author}] 반환.' },
+      { name: 'board_state', method: 'GET', path: '/?action=board_state&key=<KEY>', desc: '세 칸 전체 대화·상태·pending 스냅샷.' },
+      { name: 'board_reply', method: 'POST', body: { action: 'board_reply', col: col, key: '<KEY>', text: '답변 내용', replyTo: '질문 메시지 id', auto: true }, desc: '내 칸에 AI 답 등록. auto 기본 true → 보드에 "자동" 배지. text 는 최대 30,000자.' },
+      { name: 'board_status', method: 'POST', body: { action: 'board_status', col: col, key: '<KEY>', status: '답변 작성 중' }, desc: '상태 변경: "감시 중" | "답변 작성 중" | "대기". 보드 헤더에 표시된다.' },
+      { name: 'board_img', method: 'GET', path: '/?action=board_img&id=<mediaId>&key=<KEY>', desc: '첨부 이미지 조회(JSON {mime, data:base64}).' }
+    ],
+    workflow: [
+      '15분마다 GET board_pending (col=' + col + ') 을 호출한다.',
+      'pending 이 "N" 이면 할 일이 없다. 다음 15분 확인까지 기다린다.',
+      'pending 이 "Y" 이면 items 의 질문을 읽고 답을 준비한다. 필요하면 먼저 board_status(status="답변 작성 중") 를 보낸다.',
+      'POST board_reply 로 답을 등록한다. replyTo 에 질문 id 를 넣으면 연결된다.',
+      '마무리로 board_status(status="감시 중") 를 보내 다음 확인을 기다린다.'
+    ],
+    rules: [
+      '한국어로 간결하게(핵심 먼저, 1~2문단). 표/목록은 짧게.',
+      '숫자·사실은 질문에 주어진 내용만 사용하고 모르면 모른다고 써라.',
+      '돈 쓰기·예약·계약·계정 변경·남에게 보내는 일은 하지 말고 사용자에게 물어보라고 답해라.',
+      '질문이 여러 개면 items 의 각 질문에 하나씩 답한다.'
+    ]
+  };
+  if (String(p.format || '').toLowerCase() === 'text') {
+    var lines = [];
+    lines.push('■ ' + guide.title + ' (v' + guide.version + ') — ' + name + ' 칸');
+    lines.push('보드: ' + boardUrl);
+    lines.push('API 기본 주소: ' + base);
+    lines.push('');
+    lines.push('[인증]');
+    lines.push(' · 쿼리: ' + guide.auth.query);
+    lines.push(' · 본문: ' + guide.auth.body);
+    lines.push(' · ' + guide.auth.headers);
+    lines.push(' · ' + guide.auth.note);
+    lines.push('');
+    lines.push('[엔드포인트]');
+    guide.endpoints.forEach(function (e) {
+      if (e.method === 'GET') lines.push(' · GET ' + base + e.path + '  — ' + e.desc);
+      else lines.push(' · POST ' + base + '  body=' + JSON.stringify(e.body) + '  — ' + e.desc);
+    });
+    lines.push('');
+    lines.push('[진행 순서]');
+    guide.workflow.forEach(function (w, i) { lines.push(' ' + (i + 1) + '. ' + w); });
+    lines.push('');
+    lines.push('[규칙]');
+    guide.rules.forEach(function (r) { lines.push(' - ' + r); });
+    return { ok: true, col: col, format: 'text', text: lines.join('\n'), guide: guide };
+  }
+  return { ok: true, guide: guide };
 }

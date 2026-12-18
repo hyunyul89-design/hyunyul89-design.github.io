@@ -1,11 +1,14 @@
 /* AP AI 오피스 · service worker (PWA) */
-const CACHE = 'apao-v2';
+const CACHE = 'apao-v3';
 const CORE = [
   './',
   './index.html',
   './styles.css',
   './app.js',
   './playbook.js',
+  './board.html',
+  './board.css',
+  './board.js',
   './manifest.webmanifest',
   './assets/office-hero.jpg',
   './assets/icon-192.png',

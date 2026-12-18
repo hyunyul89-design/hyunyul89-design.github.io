@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>🤖 AI 중계 보드 · 피클 · Muse · 버드 · Instinct</title>
+<meta name="description" content="현율님 전용 AI 중계 보드 — 피클 · Muse · 버드 · Instinct 4칸 대화 중계.">
+<meta name="theme-color" content="#0f172a">
+<link rel="manifest" href="manifest.webmanifest">
+<link id="favicon" rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A4%96%3C/text%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="assets/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AI 중계 보드">
+<link rel="stylesheet" href="board.css?v=1">
+</head>
+<body data-view="cols">
+
+<!-- ================= 로그인 잠금 ================= -->
+<div id="loginOverlay" class="login-overlay">
+  <form id="loginForm" class="login-card" autocomplete="off">
+    <div class="login-logo" aria-hidden="true">🤖</div>
+    <h1>AI 중계 보드</h1>
+    <p class="login-sub">피클 · Muse · 버드 · Instinct <b>4칸 AI 중계 보드</b><br>비밀번호(토큰)를 입력해야 열립니다.</p>
+    <label class="login-label" for="loginKey">접속 비밀번호 (토큰)</label>
+    <input id="loginKey" class="login-input" type="password" placeholder="보드 접속 토큰" autocomplete="current-password" required>
+    <label class="login-label" for="loginApi">서버 주소 (API)</label>
+    <input id="loginApi" class="login-input" type="url" placeholder="https://ap-ai-office-proxy.hyunyul89.workers.dev" autocomplete="off">
+    <p id="loginErr" class="login-err" role="alert" hidden></p>
+    <button id="loginBtn" class="login-btn" type="submit">입장</button>
+    <p class="login-note">🔒 입력한 키는 이 브라우저에만 저장되며 공개 저장소·화면에는 노출되지 않습니다.</p>
+  </form>
+</div>
+
+<!-- ================= 상단 바 ================= -->
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-emoji" aria-hidden="true">🤖</span>
+    <span class="brand-title">AI 중계 보드</span>
+    <span id="connBadge" class="conn-badge connecting" role="status" title="눌러서 새로고침"><span class="conn-dot"></span><span id="connText">연결 중…</span></span>
+  </div>
+  <div class="top-tools">
+    <div class="search-wrap">
+      <span class="search-ico" aria-hidden="true">🔍</span>
+      <input id="searchInput" type="search" placeholder="대화 검색" aria-label="대화 검색" autocomplete="off">
+      <button id="searchClear" class="search-clear" type="button" hidden aria-label="검색 지우기">✕</button>
+    </div>
+    <button id="btnNotify" class="tool-btn" type="button" aria-pressed="false">🔔 알림 켜기</button>
+    <div class="view-toggle" role="group" aria-label="보기 전환">
+      <button id="viewCols" class="vt on" type="button" data-view="cols">4열 보기</button>
+      <button id="viewGrid" class="vt" type="button" data-view="grid2">2×2 보기</button>
+    </div>
+    <button id="btnLogout" class="tool-btn" type="button">로그아웃</button>
+  </div>
+</header>
+
+<!-- ================= 모바일 탭 ================= -->
+<nav id="mobTabs" class="mob-tabs" role="tablist" aria-label="AI 칸 선택">
+  <button class="mob-tab active" type="button" role="tab" data-col="pickle" aria-selected="true">
+    <span class="mob-emoji" aria-hidden="true">🐰</span>피클<span class="tab-dot" hidden aria-label="새 답"></span>
+  </button>
+  <button class="mob-tab" type="button" role="tab" data-col="muse" aria-selected="false">
+    <span class="mob-emoji" aria-hidden="true">🐳</span>Muse<span class="tab-dot" hidden aria-label="새 답"></span>
+  </button>
+  <button class="mob-tab" type="button" role="tab" data-col="bird" aria-selected="false">
+    <span class="mob-emoji" aria-hidden="true">🐦</span>버드<span class="tab-dot" hidden aria-label="새 답"></span>
+  </button>
+  <button class="mob-tab" type="button" role="tab" data-col="instinct" aria-selected="false">
+    <span class="mob-emoji" aria-hidden="true">⚡</span>Instinct<span class="tab-dot" hidden aria-label="새 답"></span>
+  </button>
+</nav>
+
+<!-- ================= 보드 (4칸) ================= -->
+<main id="board" class="board" aria-label="AI 중계 보드">
+  <section class="col col-pickle" data-col="pickle" aria-label="피클 칸">
+    <header class="col-head">
+      <div class="col-title">
+        <span class="col-emoji" aria-hidden="true">🐰</span>
+        <h2>피클</h2>
+        <span class="col-status" id="status-pickle">확인 중…</span>
+      </div>
+      <button class="btn-clear" type="button" data-col="pickle">대화 비우기</button>
+    </header>
+    <div class="pinbar" id="pinbar-pickle" hidden></div>
+    <div class="msgs" id="msgs-pickle" aria-live="polite"></div>
+    <div class="composer" data-col="pickle">
+      <div class="mode-tabs" role="group" aria-label="입력 모드">
+        <button class="mode-tab on" type="button" data-kind="me">내 말</button>
+        <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+      </div>
+      <div class="attach-preview" hidden>
+        <img alt="첨부 미리보기"><span class="attach-name"></span>
+        <button class="attach-remove" type="button" aria-label="첨부 취소">✕</button>
+      </div>
+      <div class="input-row">
+        <button class="attach-btn" type="button" title="이미지 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지 첨부">📎</button>
+        <input class="file-input" type="file" accept="image/*" hidden>
+        <textarea class="msg-input" rows="2" placeholder="메시지 입력 (Enter 전송 · Shift+Enter 줄바꿈 · 이미지 붙여넣기/드래그)" aria-label="피클 칸 메시지 입력"></textarea>
+        <button class="send-btn" type="button">보내기</button>
+      </div>
+      <div class="drop-hint" aria-hidden="true">이미지를 여기에 놓으면 첨부됩니다</div>
+    </div>
+  </section>
+
+  <section class="col col-muse" data-col="muse" aria-label="Muse 칸">
+    <header class="col-head">
+      <div class="col-title">
+        <span class="col-emoji" aria-hidden="true">🐳</span>
+        <h2>Muse</h2>
+        <span class="col-status" id="status-muse">확인 중…</span>
+      </div>
+      <button class="btn-clear" type="button" data-col="muse">대화 비우기</button>
+    </header>
+    <div class="pinbar" id="pinbar-muse" hidden></div>
+    <div class="msgs" id="msgs-muse" aria-live="polite"></div>
+    <div class="composer" data-col="muse">
+      <div class="mode-tabs" role="group" aria-label="입력 모드">
+        <button class="mode-tab on" type="button" data-kind="me">내 말</button>
+        <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+      </div>
+      <div class="attach-preview" hidden>
+        <img alt="첨부 미리보기"><span class="attach-name"></span>
+        <button class="attach-remove" type="button" aria-label="첨부 취소">✕</button>
+      </div>
+      <div class="input-row">
+        <button class="attach-btn" type="button" title="이미지 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지 첨부">📎</button>
+        <input class="file-input" type="file" accept="image/*" hidden>
+        <textarea class="msg-input" rows="2" placeholder="메시지 입력 (Enter 전송 · Shift+Enter 줄바꿈 · 이미지 붙여넣기/드래그)" aria-label="Muse 칸 메시지 입력"></textarea>
+        <button class="send-btn" type="button">보내기</button>
+      </div>
+      <div class="drop-hint" aria-hidden="true">이미지를 여기에 놓으면 첨부됩니다</div>
+    </div>
+  </section>
+
+  <section class="col col-bird" data-col="bird" aria-label="버드 칸">
+    <header class="col-head">
+      <div class="col-title">
+        <span class="col-emoji" aria-hidden="true">🐦</span>
+        <h2>버드</h2>
+        <span class="col-status" id="status-bird">확인 중…</span>
+      </div>
+      <button class="btn-clear" type="button" data-col="bird">대화 비우기</button>
+    </header>
+    <div class="pinbar" id="pinbar-bird" hidden></div>
+    <div class="msgs" id="msgs-bird" aria-live="polite"></div>
+    <div class="composer" data-col="bird">
+      <div class="mode-tabs" role="group" aria-label="입력 모드">
+        <button class="mode-tab on" type="button" data-kind="me">내 말</button>
+        <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+      </div>
+      <div class="attach-preview" hidden>
+        <img alt="첨부 미리보기"><span class="attach-name"></span>
+        <button class="attach-remove" type="button" aria-label="첨부 취소">✕</button>
+      </div>
+      <div class="input-row">
+        <button class="attach-btn" type="button" title="이미지 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지 첨부">📎</button>
+        <input class="file-input" type="file" accept="image/*" hidden>
+        <textarea class="msg-input" rows="2" placeholder="메시지 입력 (Enter 전송 · Shift+Enter 줄바꿈 · 이미지 붙여넣기/드래그)" aria-label="버드 칸 메시지 입력"></textarea>
+        <button class="send-btn" type="button">보내기</button>
+      </div>
+      <div class="drop-hint" aria-hidden="true">이미지를 여기에 놓으면 첨부됩니다</div>
+    </div>
+  </section>
+
+  <section class="col col-instinct" data-col="instinct" aria-label="Instinct 칸">
+    <header class="col-head">
+      <div class="col-title">
+        <span class="col-emoji" aria-hidden="true">⚡</span>
+        <h2>Instinct</h2>
+        <span class="col-status" id="status-instinct">확인 중…</span>
+      </div>
+      <button class="btn-clear" type="button" data-col="instinct">대화 비우기</button>
+    </header>
+    <div class="pinbar" id="pinbar-instinct" hidden></div>
+    <div class="msgs" id="msgs-instinct" aria-live="polite"></div>
+    <div class="composer" data-col="instinct">
+      <div class="mode-tabs" role="group" aria-label="입력 모드">
+        <button class="mode-tab on" type="button" data-kind="me">내 말</button>
+        <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+      </div>
+      <div class="attach-preview" hidden>
+        <img alt="첨부 미리보기"><span class="attach-name"></span>
+        <button class="attach-remove" type="button" aria-label="첨부 취소">✕</button>
+      </div>
+      <div class="input-row">
+        <button class="attach-btn" type="button" title="이미지 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지 첨부">📎</button>
+        <input class="file-input" type="file" accept="image/*" hidden>
+        <textarea class="msg-input" rows="2" placeholder="메시지 입력 (Enter 전송 · Shift+Enter 줄바꿈 · 이미지 붙여넣기/드래그)" aria-label="Instinct 칸 메시지 입력"></textarea>
+        <button class="send-btn" type="button">보내기</button>
+      </div>
+      <div class="drop-hint" aria-hidden="true">이미지를 여기에 놓으면 첨부됩니다</div>
+    </div>
+  </section>
+</main>
+
+<!-- ================= 하단 일괄 전송 바 ================= -->
+<footer class="bulkbar" aria-label="고른 칸에 같은 질문 보내기">
+  <div class="bulk-checks">
+    <label class="chk"><input type="checkbox" id="chk-all"> <span>전체</span></label>
+    <label class="chk"><input type="checkbox" class="chk-col" data-col="pickle"> <span>피클</span></label>
+    <label class="chk"><input type="checkbox" class="chk-col" data-col="muse"> <span>Muse</span></label>
+    <label class="chk"><input type="checkbox" class="chk-col" data-col="bird"> <span>버드</span></label>
+    <label class="chk"><input type="checkbox" class="chk-col" data-col="instinct"> <span>Instinct</span></label>
+  </div>
+  <div class="bulk-input-row">
+    <input id="bulkInput" type="text" placeholder="고른 칸에 같은 질문 보내기" aria-label="고른 칸에 같은 질문 보내기" autocomplete="off">
+    <button id="btnBulk" class="primary" type="button">고른 칸에 보내기</button>
+  </div>
+</footer>
+
+<!-- ================= 확대 / 확인 / 토스트 ================= -->
+<div id="lightbox" class="lightbox" hidden role="dialog" aria-label="이미지 확대">
+  <button id="lightboxClose" class="lightbox-close" type="button" aria-label="닫기">✕</button>
+  <img id="lightboxImg" alt="첨부 이미지 확대">
+</div>
+
+<div id="confirmModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+  <div class="modal-card">
+    <h3 id="confirmTitle">대화 비우기</h3>
+    <p id="confirmText">이 칸의 대화를 모두 비웁니다. 계속할까요?</p>
+    <div class="modal-actions">
+      <button id="confirmCancel" class="tool-btn" type="button">취소</button>
+      <button id="confirmOk" class="danger-btn" type="button">비우기</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="board.js?v=1"></script>
+</body>
+</html>
