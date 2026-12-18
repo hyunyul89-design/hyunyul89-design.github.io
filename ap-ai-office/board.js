@@ -329,9 +329,8 @@
   /* ---------------------------------------------------------------- 폴링 */
   function startPolling() {
     stopPolling();
-    pollTimer = setInterval(function () {
-      if (document.visibilityState === 'visible') refresh(false);
-    }, POLL_MS);
+    // 3.5초마다 폴링 — 다른 탭을 보고 있어도 새 답장을 감지해 제목·파비콘 깜빡임/알림을 띄운다.
+    pollTimer = setInterval(function () { refresh(false); }, POLL_MS);
   }
   function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
