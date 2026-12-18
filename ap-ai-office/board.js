@@ -336,8 +336,12 @@
 
   function refresh(showErr) {
     if (!S.key || !S.api) return Promise.resolve();
-    if (inFlight) return Promise.resolve();
+    if (inFlight) { S.refreshQueued = true; return Promise.resolve(); }
     inFlight = true;
+    var done = function () {
+      inFlight = false;
+      if (S.refreshQueued) { S.refreshQueued = false; setTimeout(function () { refresh(false); }, 60); }
+    };
     return apiGet({ action: 'board_state' }).then(function (data) {
       applyState(data);
       detectNewArrivals();
@@ -346,7 +350,7 @@
     }, function (err) {
       setConn('err');
       if (showErr) toast('새로고침 실패: ' + (err && err.message ? err.message : '오류'));
-    }).then(function () { inFlight = false; }, function () { inFlight = false; });
+    }).then(done, done);
   }
 
   function detectNewArrivals() {
