@@ -727,7 +727,9 @@ var BOARD_HEADERS = ['id', 'col', 'kind', 'text', 'ts', 'auto', 'pinned', 'reply
 var BOARD_KEY_PROP = { pickle: 'APAO_BOARD_KEY_PICKLE', muse: 'APAO_BOARD_KEY_MUSE', bird: 'APAO_BOARD_KEY_BIRD', instinct: 'APAO_BOARD_KEY_INSTINCT' };
 var BOARD_REV_PROP = 'APAO_BOARD_REV';
 var BOARD_PUBLIC_BASE_PROP = 'APAO_BOARD_PUBLIC_BASE';
-var BOARD_IMG_FOLDER_PROP = 'APAO_BOARD_IMG_FOLDER';
+var BOARD_IMG_SHEET = 'BoardImg';
+var BOARD_IMG_HEADERS = ['mediaId', 'seq', 'mime', 'data'];
+var BOARD_IMG_CHUNK = 40000;
 var BOARD_MAX_TEXT = 30000;
 var BOARD_STATE_CAP = 300;
 
@@ -743,7 +745,19 @@ function ensureBoardSetup_() {
     }
   });
   ensureBoardSheet_(ctx.ss);
+  ensureBoardImgSheet_(ctx.ss);
   return { ss: ctx.ss, props: props };
+}
+
+function ensureBoardImgSheet_(ss) {
+  var sh = ss.getSheetByName(BOARD_IMG_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(BOARD_IMG_SHEET);
+    sh.appendRow(BOARD_IMG_HEADERS);
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, BOARD_IMG_HEADERS.length).setFontWeight('bold').setBackground('#ffe3ef');
+  }
+  return sh;
 }
 
 function ensureBoardSheet_(ss) {
@@ -986,7 +1000,7 @@ function handleBoardSend_(p, forcedKind, colDefault) {
   if (text.length > BOARD_MAX_TEXT) text = text.slice(0, BOARD_MAX_TEXT);
 
   var media = { id: '', mime: '' };
-  if (image) media = saveBoardImage_(image);
+  if (image) media = saveBoardImage_(ss, image);
 
   var now = Date.now();
   var author = String(p.author || '').trim() || (kind === 'ai' ? BOARD_COL_NAMES[col] : '김현율');
@@ -1072,47 +1086,59 @@ function handleBoardStatus_(p) {
   return { ok: true, col: col, status: st.status, lastCheck: st.lastCheck };
 }
 
-function saveBoardImage_(dataUrl) {
+function saveBoardImage_(ss, dataUrl) {
   var m = /^data:([a-zA-Z0-9.+\/-]+);base64,([\s\S]+)$/.exec(String(dataUrl));
   if (!m) throw new Error('이미지 data URL 형식이 올바르지 않습니다.');
   var mime = m[1].toLowerCase();
   if (mime.indexOf('image/') !== 0) throw new Error('이미지만 첨부할 수 있습니다.');
   var b64 = m[2].replace(/\s+/g, '');
-  if (b64.length > 6000000) throw new Error('이미지가 너무 큽니다. (최대 약 4.5MB)');
-  var props = PropertiesService.getScriptProperties();
-  var folderId = props.getProperty(BOARD_IMG_FOLDER_PROP);
-  var folder = null;
-  if (folderId) {
-    try { folder = DriveApp.getFolderById(folderId); } catch (e) { folder = null; }
+  if (b64.length > 3000000) throw new Error('이미지가 너무 큽니다. (최대 약 2.2MB)');
+  var sheet = ensureBoardImgSheet_(ss);
+  var mediaId = 'img-' + Utilities.getUuid().slice(0, 12);
+  var chunks = [];
+  for (var i = 0; i < b64.length; i += BOARD_IMG_CHUNK) {
+    chunks.push(b64.slice(i, i + BOARD_IMG_CHUNK));
   }
-  if (!folder) {
-    folder = DriveApp.createFolder('AP AI 중계 보드 이미지');
-    props.setProperty(BOARD_IMG_FOLDER_PROP, folder.getId());
+  var rows = chunks.map(function (c, idx) { return [mediaId, idx, mime, c]; });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var startRow = sheet.getLastRow() + 1;
+    sheet.getRange(startRow, 1, rows.length, BOARD_IMG_HEADERS.length).setValues(rows);
+  } finally {
+    lock.releaseLock();
   }
-  var ext = mime === 'image/png' ? '.png' : (mime === 'image/webp' ? '.webp' : (mime === 'image/gif' ? '.gif' : '.jpg'));
-  var bytes = Utilities.base64Decode(b64);
-  var file = folder.createFile(Utilities.newBlob(bytes, mime, 'board-' + Date.now() + '-' + Math.floor(Math.random() * 1e9) + ext));
-  return { id: file.getId(), mime: mime };
+  return { id: mediaId, mime: mime };
 }
 
 function handleBoardImg_(p) {
   var actor = boardActor_(p);
   var id = String(p.id || '').trim();
   if (!id) throw new Error('id 가 필요합니다.');
-  var folderId = actor.props.getProperty(BOARD_IMG_FOLDER_PROP);
-  var file = DriveApp.getFileById(id);
-  if (folderId) {
-    var ok = false;
-    var parents = file.getParents();
-    while (parents.hasNext()) {
-      if (parents.next().getId() === folderId) { ok = true; break; }
-    }
-    if (!ok) throw new Error('보드 이미지가 아닙니다.');
+  var sheet = ensureBoardImgSheet_(actor.ss);
+  var last = sheet.getLastRow();
+  if (last < 2) throw new Error('이미지를 찾지 못했습니다: ' + id);
+  var ids = sheet.getRange(2, 1, last - 1, 1).getValues();
+  var rows = [];
+  for (var i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === id) rows.push(i + 2);
   }
-  var blob = file.getBlob();
-  var bytes = blob.getBytes();
-  if (bytes.length > 6000000) throw new Error('이미지가 너무 큽니다.');
-  return { ok: true, id: id, mime: blob.getContentType() || 'image/jpeg', data: Utilities.base64Encode(bytes) };
+  if (!rows.length) throw new Error('이미지를 찾지 못했습니다: ' + id);
+  var parts = [];
+  var mime = '';
+  var firstRow = rows[0], lastRow = rows[rows.length - 1];
+  var block = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, BOARD_IMG_HEADERS.length).getValues();
+  for (var j = 0; j < block.length; j++) {
+    var row = block[j];
+    if (String(row[0]) !== id) continue;
+    parts.push({ seq: Number(row[1]) || 0, mime: String(row[2] || ''), data: String(row[3] || '') });
+    if (!mime && row[2]) mime = String(row[2]);
+  }
+  parts.sort(function (a, b) { return a.seq - b.seq; });
+  var out = '';
+  for (var k = 0; k < parts.length; k++) out += parts[k].data;
+  if (!out) throw new Error('이미지 데이터가 비어 있습니다.');
+  return { ok: true, id: id, mime: mime || 'image/jpeg', data: out };
 }
 
 function handleAgentGuide_(p) {
