@@ -1,5 +1,5 @@
 /* AP AI 오피스 · service worker (PWA) */
-const CACHE = 'apao-v3';
+const CACHE = 'apao-v4';
 const CORE = [
   './',
   './index.html',

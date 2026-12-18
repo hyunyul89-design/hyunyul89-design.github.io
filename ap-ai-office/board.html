@@ -5,15 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
-<title>🤖 AI 중계 보드 · 피클 · Muse · 버드 · Instinct</title>
-<meta name="description" content="현율님 전용 AI 중계 보드 — 피클 · Muse · 버드 · Instinct 4칸 대화 중계.">
+<title>🤖 AI 중계 보드 · 피클 · Muse · 제미나이 · Instinct</title>
+<meta name="description" content="현율님 전용 AI 중계 보드 — 피클 · Muse · 제미나이 · Instinct 4칸 대화 중계.">
 <meta name="theme-color" content="#0f172a">
 <link rel="manifest" href="manifest.webmanifest">
 <link id="favicon" rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A4%96%3C/text%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI 중계 보드">
-<link rel="stylesheet" href="board.css?v=1">
+<link rel="stylesheet" href="board.css?v=2">
 </head>
 <body data-view="cols">
 
@@ -22,7 +22,7 @@
   <form id="loginForm" class="login-card" autocomplete="off">
     <div class="login-logo" aria-hidden="true">🤖</div>
     <h1>AI 중계 보드</h1>
-    <p class="login-sub">피클 · Muse · 버드 · Instinct <b>4칸 AI 중계 보드</b><br>비밀번호(토큰)를 입력해야 열립니다.</p>
+    <p class="login-sub">피클 · Muse · 제미나이 · Instinct <b>4칸 AI 중계 보드</b><br>비밀번호(토큰)를 입력해야 열립니다.</p>
     <label class="login-label" for="loginKey">접속 비밀번호 (토큰)</label>
     <input id="loginKey" class="login-input" type="password" placeholder="보드 접속 토큰" autocomplete="current-password" required>
     <label class="login-label" for="loginApi">서버 주소 (API)</label>
@@ -63,8 +63,8 @@
   <button class="mob-tab" type="button" role="tab" data-col="muse" aria-selected="false">
     <span class="mob-emoji" aria-hidden="true">🐳</span>Muse<span class="tab-dot" hidden aria-label="새 답"></span>
   </button>
-  <button class="mob-tab" type="button" role="tab" data-col="bird" aria-selected="false">
-    <span class="mob-emoji" aria-hidden="true">🐦</span>버드<span class="tab-dot" hidden aria-label="새 답"></span>
+  <button class="mob-tab" type="button" role="tab" data-col="gemini" aria-selected="false">
+    <span class="mob-emoji" aria-hidden="true">✨</span>제미나이<span class="tab-dot" hidden aria-label="새 답"></span>
   </button>
   <button class="mob-tab" type="button" role="tab" data-col="instinct" aria-selected="false">
     <span class="mob-emoji" aria-hidden="true">⚡</span>Instinct<span class="tab-dot" hidden aria-label="새 답"></span>
@@ -133,18 +133,19 @@
     </div>
   </section>
 
-  <section class="col col-bird" data-col="bird" aria-label="버드 칸">
+  <section class="col col-gemini" data-col="gemini" aria-label="제미나이 칸">
     <header class="col-head">
       <div class="col-title">
-        <span class="col-emoji" aria-hidden="true">🐦</span>
-        <h2>버드</h2>
-        <span class="col-status" id="status-bird">확인 중…</span>
+        <span class="col-emoji" aria-hidden="true">✨</span>
+        <h2>제미나이</h2>
+        <span class="col-auto-badge" title="질문을 보내면 Gemini가 몇 초 안에 자동 답변합니다">자동 응답</span>
+        <span class="col-status" id="status-gemini">확인 중…</span>
       </div>
-      <button class="btn-clear" type="button" data-col="bird">대화 비우기</button>
+      <button class="btn-clear" type="button" data-col="gemini">대화 비우기</button>
     </header>
-    <div class="pinbar" id="pinbar-bird" hidden></div>
-    <div class="msgs" id="msgs-bird" aria-live="polite"></div>
-    <div class="composer" data-col="bird">
+    <div class="pinbar" id="pinbar-gemini" hidden></div>
+    <div class="msgs" id="msgs-gemini" aria-live="polite"></div>
+    <div class="composer" data-col="gemini">
       <div class="mode-tabs" role="group" aria-label="입력 모드">
         <button class="mode-tab on" type="button" data-kind="me">내 말</button>
         <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
@@ -156,7 +157,7 @@
       <div class="input-row">
         <button class="attach-btn" type="button" title="이미지 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지 첨부">📎</button>
         <input class="file-input" type="file" accept="image/*" hidden>
-        <textarea class="msg-input" rows="2" placeholder="메시지 입력 (Enter 전송 · Shift+Enter 줄바꿈)" title="이미지 붙여넣기(Ctrl+V)·드래그 앤 드롭도 됩니다" aria-label="버드 칸 메시지 입력"></textarea>
+        <textarea class="msg-input" rows="2" placeholder="질문 입력 → 몇 초 안에 자동 답변 (Enter 전송)" title="이미지 붙여넣기(Ctrl+V)·드래그 앤 드롭도 됩니다" aria-label="제미나이 칸 메시지 입력"></textarea>
         <button class="send-btn" type="button">보내기</button>
       </div>
       <div class="drop-hint" aria-hidden="true">이미지를 여기에 놓으면 첨부됩니다</div>
@@ -200,7 +201,7 @@
     <label class="chk"><input type="checkbox" id="chk-all"> <span>전체</span></label>
     <label class="chk"><input type="checkbox" class="chk-col" data-col="pickle"> <span>피클</span></label>
     <label class="chk"><input type="checkbox" class="chk-col" data-col="muse"> <span>Muse</span></label>
-    <label class="chk"><input type="checkbox" class="chk-col" data-col="bird"> <span>버드</span></label>
+    <label class="chk"><input type="checkbox" class="chk-col" data-col="gemini"> <span>제미나이</span></label>
     <label class="chk"><input type="checkbox" class="chk-col" data-col="instinct"> <span>Instinct</span></label>
   </div>
   <div class="bulk-input-row">
@@ -228,6 +229,6 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="board.js?v=1"></script>
+<script src="board.js?v=2"></script>
 </body>
 </html>

@@ -64,14 +64,16 @@ assets/                    히어로 이미지·앱 아이콘
 
 ## 🤖 AI 중계 보드 (board.html)
 
-`https://hyunyul89-design.github.io/ap-ai-office/board.html` — **피클 · Muse · 버드 · Instinct** 4칸 AI 중계 보드.
+`https://hyunyul89-design.github.io/ap-ai-office/board.html` — **피클 · Muse · 제미나이 · Instinct** 4칸 AI 중계 보드.
 
-- 로그인: 보드 접속 토큰(마스터 키) + API 서버 주소(Worker 프록시). 키·주소는 코드에 없고 브라우저 localStorage에만 저장됩니다.
-- PC: `4열 보기` / `2×2 보기` 전환 · 모바일(768px 이하): `피클 | Muse | 버드 | Instinct` 탭 전환(새 답장 온 칸 주황 점 깜빡임).
-- 3.5초 폴링 · 대화 검색 · 알림 켜기(다른 탭 볼 때 제목/파비콘 깜빡임 + 브라우저 알림) · 고정 · 복사 · 전달 · 긴 답변 접기/펼치기 · 이미지 첨부(파일 선택·Ctrl+V·드래그 앤 드롭, WebP/JPEG 자동 리사이즈·압축, 클릭 확대) · 하단 고른 칸에 같은 질문 일괄 전송.
+- 로그인: 보드 접속 토큰(마스터 키) + API 서버 주소(Worker 프록시). 키·주소는 코드에 없고 브라우저 localStorage에만 저장되며, 화면의 모든 API 호출은 POST 본문으로 키를 보냅니다(URL에 키 미노출).
+- PC: `4열 보기` / `2×2 보기` 전환 · 모바일(768px 이하): `피클 | Muse | 제미나이 | Instinct` 탭 전환(새 답장 온 칸 주황 점 깜빡임).
+- **제미나이 칸 자동 응답**: 제미나이 칸에 질문(`board_send` · `kind:'me'`)을 올리면 Apps Script가 Gemini API(`gemini-3.5-flash-lite` → 실패 시 `gemini-3.1-flash-lite`)로 같은 요청 안에서 답변을 생성해 `board_reply`(`auto:true`)로 바로 등록합니다. 이미지가 첨부되면 멀티모달로 함께 전달합니다. 실패 시 칸에 ⚠️ 오류 메시지를 남기고 상태는 `감시 중`으로 복구됩니다. Gemini 키는 Script Properties `APAO_GEMINI_API_KEY`에만 저장(공개 저장소·화면 0건).
+- 3.5초 폴링 · 대화 검색 · 알림 켜기 · 고정 · 복사 · 전달 · 긴 답변 접기/펼치기 · 이미지 첨부(파일 선택·Ctrl+V·드래그 앤 드롭, WebP/JPEG 자동 리사이즈·압축, 클릭 확대) · 하단 고른 칸에 같은 질문 일괄 전송.
 - 백엔드(`apps-script/Code.gs` 확장): `board_state` · `board_send` · `board_reply` · `board_pending` · `board_status` · `board_pin` · `board_clear` · `board_img` · `agent_guide` · `board_setup`.
-  - 칸별 에이전트 키(전체 읽기 가능, 답변·상태는 자기 칸만): 피클 / Muse / 버드 / Instinct.
+  - **인증 기본값은 `POST <API>` + JSON 본문 `{"action":…,"key":"…"}`** — URL 쿼리스트링에 키를 넣지 않습니다(`?key=` 는 구형 호환용).
+  - 칸별 에이전트 키(전체 읽기 가능, 답변·상태는 자기 칸만): 피클 / Muse / 제미나이 / Instinct.
   - 하트비트: `board_pending`·`board_status` 호출 때마다 마지막 확인 시각·상태(감시 중 / 답변 작성 중 / 대기) 기록 → 헤더에 `마지막 확인 N분 전`.
-  - 에이전트 가이드: `GET ?action=agent_guide&col=bird&format=text` (또는 json) — 외부 AI에 가이드 URL과 칸 전용 키만 넘기면 바로 연동.
+  - 에이전트 가이드: `POST {"action":"agent_guide","col":"instinct","format":"text"}` — POST 본문 인증을 기본으로 안내.
   - 이미지 첨부는 스프레드시트 `BoardImg` 시트에 청크로 저장(Drive 권한 불필요).
 - 스프레드시트 시트: `Board`(대화) · `BoardImg`(이미지) — 기존 `Rooms`/`Messages`/`Tasks`/`Agents`는 그대로.
