@@ -1,8 +1,7 @@
 /* =============================================================================
-   AI 중계 보드 · board.js  (피클 · Muse · 제미나이 · Instinct 4칸)
+   AI 중계 보드 · board.js  (피클 · Muse · Instinct 3칸)
    - 백엔드: Apps Script(ap-ai-office) + Cloudflare Worker 프록시
    - 비밀값(키·서버 주소)은 코드에 없습니다. 로그인 창 또는 URL 해시(#k=…&api=…)로만 들어옵니다.
-   - 제미나이 칸: 질문을 보내면 백엔드가 Gemini로 자동 답변해 같은 응답으로 돌려줍니다.
    ========================================================================== */
 (function () {
   'use strict';
@@ -10,10 +9,9 @@
   var COLS = [
     { id: 'pickle',   name: '피클',     emoji: '🐰' },
     { id: 'muse',     name: 'Muse',     emoji: '🐳' },
-    { id: 'gemini',   name: '제미나이', emoji: '✨' },
     { id: 'instinct', name: 'Instinct', emoji: '⚡' }
   ];
-  var COL_NAME = { pickle: '피클', muse: 'Muse', gemini: '제미나이', instinct: 'Instinct' };
+  var COL_NAME = { pickle: '피클', muse: 'Muse', instinct: 'Instinct' };
 
   var LS_KEY   = 'apab_key';
   var LS_API   = 'apab_api';
@@ -64,8 +62,6 @@
     lastAiTs: {},
     sigs: {},
     busy: {},
-    typing: {},
-    autoPending: {},
     forceScroll: {}
   };
   var pollTimer = null;
@@ -235,8 +231,6 @@
     S.lastAiTs = {};
     S.sigs = {};
     S.expanded = {};
-    S.typing = {};
-    S.autoPending = {};
     COLS.forEach(function (c) {
       byId('msgs-' + c.id).innerHTML = '';
       var pb = byId('pinbar-' + c.id); pb.hidden = true; pb.innerHTML = '';
@@ -339,18 +333,13 @@
   }
   function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
 
-  function anyAutoPending() {
-    for (var k in S.autoPending) if (S.autoPending[k]) return true;
-    return false;
-  }
-
   function refresh(showErr) {
     if (!S.key || !S.api) return Promise.resolve();
-    if (anyAutoPending()) { S.refreshQueued = true; return Promise.resolve(); }
+    if (inFlight) { S.refreshQueued = true; return Promise.resolve(); }
     inFlight = true;
     var done = function () {
       inFlight = false;
-      if (S.refreshQueued && !anyAutoPending()) { S.refreshQueued = false; setTimeout(function () { refresh(false); }, 60); }
+      if (S.refreshQueued) { S.refreshQueued = false; setTimeout(function () { refresh(false); }, 60); }
     };
     return apiPost({ action: 'board_state' }).then(function (data) {
       applyState(data);
@@ -415,7 +404,7 @@
     }
     return JSON.stringify([
       c.messages.map(function (m) { return [m.id, m.ts, m.pinned ? 1 : 0, m.kind, m.auto ? 1 : 0, m.hasImage ? 1 : 0, m.mediaId || '', (m.text || '').length]; }),
-      S.search, exp.join(','), S.typing[col] ? 1 : 0
+      S.search, exp.join(',')
     ]);
   }
 
@@ -478,9 +467,6 @@
       list.forEach(function (m) {
         out.push(msgHtml(m, col, q));
       });
-    }
-    if (S.typing[col] && !q) {
-      out.push('<div class="typing-row" id="typing-' + esc(col) + '"><span class="typing-bubble"><i></i><i></i><i></i></span><span>제미나이가 답변 작성 중…</span></div>');
     }
     el.innerHTML = out.join('');
 
@@ -678,68 +664,6 @@
     btn.textContent = busy ? '전송 중…' : '보내기';
   }
 
-  function upsertMessage_(col, m) {
-    if (!m || !m.id) return;
-    var list = S.columns[col].messages;
-    var found = -1;
-    for (var i = 0; i < list.length; i++) { if (list[i].id === m.id) { found = i; break; } }
-    if (found >= 0) list[found] = m;
-    else list.push(m);
-    list.sort(function (a, b) { return (Number(a.ts) || 0) - (Number(b.ts) || 0); });
-    if (m.kind === 'ai' && isColVisible(col) && document.visibilityState === 'visible') markSeen(col, m.ts);
-  }
-
-  function removeTempMessage_(col, id) {
-    var list = S.columns[col].messages;
-    for (var i = list.length - 1; i >= 0; i--) {
-      if (list[i].id === id) list.splice(i, 1);
-    }
-  }
-
-  // 보드에 메시지 전송. 제미나이 칸의 '내 말'은 질문을 낙관적으로 먼저 보여 주고
-  // 같은 요청의 응답(자동 생성된 제미나이 답변 포함)을 받아 바로 화면에 반영한다.
-  function postBoardSend(col, kind, text, image) {
-    var isGeminiAuto = (col === 'gemini' && kind === 'me');
-    var payload = { action: 'board_send', col: col, kind: kind, text: text };
-    if (image) payload.image = image;
-    var tempId = '';
-    if (isGeminiAuto) {
-      tempId = 'tmp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-      var temp = {
-        id: tempId, col: col, kind: 'me', text: text, ts: Date.now(), auto: false,
-        pinned: false, replyTo: '', mediaId: '', mediaMime: '', hasImage: false, author: '김현율'
-      };
-      if (image) {
-        var mediaKey = 'tmpimg-' + tempId;
-        S.imgCache[mediaKey] = image;
-        temp.mediaId = mediaKey; temp.hasImage = true;
-      }
-      S.columns[col].messages.push(temp);
-      S.autoPending[col] = true;
-      S.typing[col] = true;
-      S.forceScroll[col] = true;
-      renderAll(true);
-    }
-    var clearPending = function () {
-      if (isGeminiAuto) {
-        S.autoPending[col] = false;
-        S.typing[col] = false;
-        if (tempId) removeTempMessage_(col, tempId);
-      }
-    };
-    return apiPost(payload).then(function (data) {
-      clearPending();
-      if (data && data.message) upsertMessage_(col, data.message);
-      if (data && data.autoReply && data.autoReply.message) upsertMessage_(col, data.autoReply.message);
-      if (isGeminiAuto) { S.forceScroll[col] = true; renderAll(true); }
-      return data;
-    }, function (err) {
-      clearPending();
-      if (isGeminiAuto) renderAll(true);
-      throw err;
-    });
-  }
-
   function sendMessage(col) {
     var d = S.drafts[col];
     var ta = composerEl(col).querySelector('.msg-input');
@@ -747,40 +671,19 @@
     var text = d.text.trim();
     if (!text && !d.image) { toast('메시지를 입력하세요'); try { ta.focus(); } catch (e) {} return; }
     if (S.busy[col]) return;
-    var kind = d.kind;
-    var image = d.image;
-    var isGeminiAuto = (col === 'gemini' && kind === 'me');
     setBusy(col, true);
-    if (isGeminiAuto) {
-      // 입력창은 바로 비워 반응을 빠르게 느끼게 한다.
+    var payload = { action: 'board_send', col: col, kind: d.kind, text: text };
+    if (d.image) payload.image = d.image;
+    apiPost(payload).then(function () {
       d.text = ''; d.image = null; d.imageName = '';
       ta.value = ''; autoGrow(ta);
       updateComposerUI(col);
-    }
-    postBoardSend(col, kind, text, image).then(function (data) {
-      if (!isGeminiAuto) {
-        d.text = ''; d.image = null; d.imageName = '';
-        ta.value = ''; autoGrow(ta);
-        updateComposerUI(col);
-      }
       S.forceScroll[col] = true;
       markSeen(col);
-      if (isGeminiAuto) {
-        var auto = data && data.autoReply;
-        if (auto && auto.ok) toast('제미나이 자동 답변 도착' + (auto.ms ? ' (' + (auto.ms / 1000).toFixed(1) + '초)' : ''));
-        else if (auto) toast('제미나이 자동 응답 실패: ' + (auto.error || '오류'));
-        refresh(false);
-      } else {
-        return refresh(false).then(function () {
-          toast((kind === 'ai' ? 'AI 답' : '메시지') + '을 보냈어요');
-        });
-      }
+      return refresh(false);
+    }).then(function () {
+      toast((d.kind === 'ai' ? 'AI 답' : '메시지') + '을 보냈어요');
     }, function (err) {
-      if (isGeminiAuto && !S.drafts[col].text) {
-        S.drafts[col].text = text;
-        var el = composerEl(col).querySelector('.msg-input');
-        if (!el.value) { el.value = text; autoGrow(el); }
-      }
       toast('전송 실패: ' + (err && err.message ? err.message : '오류'));
     }).then(function () { setBusy(col, false); }, function () { setBusy(col, false); });
   }
@@ -795,20 +698,20 @@
     if (btn.disabled) return;
     btn.disabled = true;
     var names = cols.map(function (c) { return COL_NAME[c]; }).join(' · ');
-    var fails = 0, autoFails = 0;
-    var jobs = cols.map(function (col) {
-      return postBoardSend(col, 'me', text, null).then(function (data) {
-        S.forceScroll[col] = true;
-        if (data && data.autoReply && data.autoReply.ok === false) autoFails++;
-        return true;
-      }, function () { fails++; return false; });
+    var chain = Promise.resolve();
+    var fails = 0;
+    cols.forEach(function (col) {
+      chain = chain.then(function () {
+        return apiPost({ action: 'board_send', col: col, kind: 'me', text: text }).then(function () {
+          S.forceScroll[col] = true;
+        }, function (err) { fails++; throw err; }).catch(function (e) { return null; });
+      });
     });
-    Promise.all(jobs).then(function () {
+    chain.then(function () {
       input.value = '';
       return refresh(false);
     }).then(function () {
       if (fails > 0) toast('일부 전송 실패 (' + fails + '/' + cols.length + ')');
-      else if (autoFails > 0) toast(names + '에 보냈어요 · 제미나이 자동 응답 실패 ' + autoFails + '건');
       else toast(names + '에 보냈어요');
     }).then(function () { btn.disabled = false; }, function () { btn.disabled = false; });
   }
@@ -913,12 +816,11 @@
       try { ta.focus(); } catch (e) {}
       toast(COL_NAME[target] + ' 입력창에 전달했어요');
     } else {
-      postBoardSend(target, 'me', text, null).then(function (data) {
+      apiPost({ action: 'board_send', col: target, kind: 'me', text: text }).then(function () {
         S.forceScroll[target] = true;
-        return refresh(false).then(function () { return data; });
-      }).then(function (data) {
-        if (data && data.autoReply && data.autoReply.ok === false) toast('전달했지만 제미나이 자동 응답 실패: ' + (data.autoReply.error || '오류'));
-        else toast(COL_NAME[target] + '에 바로 보냈어요');
+        return refresh(false);
+      }).then(function () {
+        toast(COL_NAME[target] + '에 바로 보냈어요');
       }, function (err) {
         toast('전달 실패: ' + (err && err.message ? err.message : '오류'));
       });
@@ -1026,7 +928,7 @@
       } catch (e) { toast('알림 권한 요청에 실패했어요'); }
     });
 
-    // 보기 전환 (PC: 4열 보기 / 2×2 보기 · 모바일은 자동 탭 보기)
+    // 보기 전환 (PC: 3열 보기 / 2줄 보기 · 모바일은 자동 탭 보기)
     byId('viewCols').addEventListener('click', function () { S.view = 'cols'; try { localStorage.setItem(LS_VIEW, 'cols'); } catch (e) {} applyViewClasses(); markVisibleSeen(); renderAll(true); });
     byId('viewGrid').addEventListener('click', function () { S.view = 'grid2'; try { localStorage.setItem(LS_VIEW, 'grid2'); } catch (e) {} applyViewClasses(); markVisibleSeen(); renderAll(true); });
 

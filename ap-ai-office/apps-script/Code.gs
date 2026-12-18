@@ -21,9 +21,8 @@
  *   GET  ?action=playbook                              교육서 원문(공개, 키 불필요)
  *   POST {"action":"board_state","key":...}           AI 중계 보드 전체 스냅샷 (POST 본문 인증 권장 · GET 쿼리는 구형 호환)
  *   POST {"action":"board_pending","col":"instinct","key":...}  보드 미응답 질문 Y/N + 목록
- *   POST {"action":"board_send","col":"gemini",...}   질문 등록 — 제미나이 칸은 즉시 Gemini 자동 답변 생성·등록
  *   POST {"action":"board_reply","key":...}            보드 AI 답 등록 (외부 AI 연동)
- *   POST {"action":"agent_guide","col":"gemini"}        에이전트용 연결 가이드 (키·POST 본문 안내)
+ *   POST {"action":"agent_guide","col":"instinct"}     에이전트용 연결 가이드 (POST 본문 인증 안내)
  *   POST (Content-Type: text/plain)  {"action":"send", ...}  위 action 전부 동일하게 지원
  *
  *  보안
@@ -216,7 +215,7 @@ function handleSetup_(p) {
 function handleKeys_() {
   var props = PropertiesService.getScriptProperties();
   var boardKeys = {};
-  var bk = { pickle: 'APAO_BOARD_KEY_PICKLE', muse: 'APAO_BOARD_KEY_MUSE', gemini: 'APAO_BOARD_KEY_GEMINI', instinct: 'APAO_BOARD_KEY_INSTINCT' };
+  var bk = { pickle: 'APAO_BOARD_KEY_PICKLE', muse: 'APAO_BOARD_KEY_MUSE', instinct: 'APAO_BOARD_KEY_INSTINCT' };
   Object.keys(bk).forEach(function (c) { boardKeys[c] = props.getProperty(bk[c]) || ''; });
   return {
     ok: true,
@@ -702,37 +701,35 @@ function install() {
 }
 
 /* =============================================================================
- *  7. AI 중계 보드 (피클 · Muse · 제미나이 · Instinct 4칸) 백엔드
+ *  7. AI 중계 보드 (피클 · Muse · Instinct 3칸) 백엔드
  * -----------------------------------------------------------------------------
  *  모든 action 은 GET 쿼리와 POST JSON 본문 둘 다 지원한다.
- *  보안 권장: 주소에 키를 넣지 않는 POST JSON 본문 인증을 사용한다.
+ *  보안 기본값: 주소에 키를 넣지 않는 POST JSON 본문 인증.
  *    POST <API>  Content-Type: text/plain;charset=utf-8  body={"action":"board_state","key":"KEY"}
  *  (?key= 쿼리는 기존 연동 호환용으로만 남아 있다.)
  *
  *  POST {action:'board_state', key}                 전체 대화 + 상태 스냅샷
  *  POST {action:'board_pending', key, col}          미응답 질문 Y/N + 목록 (+ 하트비트 기록)
- *  POST {action:'board_send', key, col, kind, text, image?, replyTo?}
- *       ↳ col='gemini' 이고 kind='me' 이면 같은 요청에서 Gemini 자동 답변을 생성해
- *         gemini 칸에 board_reply(auto:true)로 바로 등록한다. (상태는 '감시 중' 유지)
+ *  POST {action:'board_send', key, col, kind, text, image?, replyTo?, auto?}
  *  POST {action:'board_reply', key, col, text, replyTo?, image?, auto?}   AI 답 등록
  *  POST {action:'board_pin', key, id, pinned}       고정/해제 (마스터만)
  *  POST {action:'board_clear', key, col}            칸 대화 비우기 (마스터만)
  *  POST {action:'board_status', key, col, status}   에이전트 상태(감시 중/답변 작성 중/대기)
  *  POST {action:'board_img', key, id}               첨부 이미지(base64 JSON)
- *  POST {action:'agent_guide', col}                 에이전트용 연결 가이드
- *  POST {action:'board_setup', k:ADMIN_KEY, publicBase?, geminiKey?, rotate?}   보드 초기 설정(관리자)
+ *  POST {action:'agent_guide', col}                 에이전트용 연결 가이드 (POST 본문 인증 안내)
+ *  POST {action:'board_setup', k:ADMIN_KEY, publicBase?, rotate?}   보드 초기 설정(관리자)
  *
  *  인증: POST 본문 key (권장) 또는 ?key=(구형 호환), 마스터 키 = 기존 AGENT_KEY / ADMIN_KEY
  *   · 마스터 키 = 모든 칸 읽기·쓰기, 고정, 비우기
- *   · 에이전트 키 = 칸별 전용(피클/Muse/제미나이/Instinct) → 전체 읽기 + 자기 칸에 AI 답·상태만 쓰기
+ *   · 에이전트 키 = 칸별 전용(피클/Muse/Instinct) → 전체 읽기 + 자기 칸에 AI 답·상태만 쓰기
  * ==========================================================================*/
 
-var BOARD_COL_IDS = ['pickle', 'muse', 'gemini', 'instinct'];
-var BOARD_COL_NAMES = { pickle: '피클', muse: 'Muse', gemini: '제미나이', instinct: 'Instinct' };
+var BOARD_COL_IDS = ['pickle', 'muse', 'instinct'];
+var BOARD_COL_NAMES = { pickle: '피클', muse: 'Muse', instinct: 'Instinct' };
 var BOARD_STATUS_LIST = ['감시 중', '답변 작성 중', '대기'];
 var BOARD_SHEET = 'Board';
 var BOARD_HEADERS = ['id', 'col', 'kind', 'text', 'ts', 'auto', 'pinned', 'replyTo', 'mediaId', 'mediaMime', 'author', 'updatedAt'];
-var BOARD_KEY_PROP = { pickle: 'APAO_BOARD_KEY_PICKLE', muse: 'APAO_BOARD_KEY_MUSE', gemini: 'APAO_BOARD_KEY_GEMINI', instinct: 'APAO_BOARD_KEY_INSTINCT' };
+var BOARD_KEY_PROP = { pickle: 'APAO_BOARD_KEY_PICKLE', muse: 'APAO_BOARD_KEY_MUSE', instinct: 'APAO_BOARD_KEY_INSTINCT' };
 var BOARD_REV_PROP = 'APAO_BOARD_REV';
 var BOARD_PUBLIC_BASE_PROP = 'APAO_BOARD_PUBLIC_BASE';
 var BOARD_IMG_SHEET = 'BoardImg';
@@ -740,24 +737,6 @@ var BOARD_IMG_HEADERS = ['mediaId', 'seq', 'mime', 'data'];
 var BOARD_IMG_CHUNK = 40000;
 var BOARD_MAX_TEXT = 30000;
 var BOARD_STATE_CAP = 300;
-
-/* ── 제미나이 자동 답변 (Gemini API) ─────────────────────────────────────── */
-var PROP_GEMINI_API_KEY = 'APAO_GEMINI_API_KEY';
-var BOARD_GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
-var BOARD_GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta/models/';
-var BOARD_GEMINI_SYSTEM = [
-  '너는 "제미나이" 칸이다. 현율님(프랜차이즈 매장 양도양수·창업 컨설팅, 브랜드 에이피파트너)의 AP AI 오피스 AI 중계 보드에서 리서치·사실 확인·숫자 원본 대조를 담당한다.',
-  '답변 규칙:',
-  '- 한국어로 간결하게, 핵심을 먼저 1~2문단으로 답한다. 목록·표는 짧게.',
-  '- 질문과 대화 맥락에 주어진 내용 및 확실한 사실만 사용한다. 모르는 것은 모른다고 말하고, 숫자·출처·매장명을 지어내지 않는다.',
-  '- 돈 쓰기, 예약·계약 확정, 계정 변경, 외부 발송, 삭제처럼 되돌리기 힘든 일은 대신 실행하지 말고, 필요하면 현율님께 확인하라고 답한다.',
-  '- 이미지(캡쳐)가 첨부되면 이미지 속 글자·숫자·상황을 읽어 질문과 연결해 설명한다.',
-  '- 인사말·자기소개·사족은 생략하고 바로 답한다.'
-].join('\n');
-
-function boardGeminiKey_(props) {
-  return String(props.getProperty(PROP_GEMINI_API_KEY) || props.getProperty('GEMINI_API_KEY') || '').trim();
-}
 
 function boardClearProp_(col) { return 'APAO_BOARD_CLEAR_' + String(col).toUpperCase(); }
 function boardStatusProp_(col) { return 'APAO_BOARD_STATUS_' + String(col).toUpperCase(); }
@@ -804,7 +783,7 @@ function boardKeyFrom_(p) {
   return v;
 }
 
-/** 키를 확인하고 {role:'master'|'agent', col:'pickle'|'muse'|'gemini'|'instinct'|null, ss, props} 를 돌려줍니다. */
+/** 키를 확인하고 {role:'master'|'agent', col:'pickle'|'muse'|'instinct'|null, ss, props} 를 돌려줍니다. */
 function boardActor_(p) {
   var ctx = ensureBoardSetup_();
   var props = ctx.props;
@@ -904,7 +883,7 @@ function handleBoardSetup_(p) {
   if (String(p.reset || '') === '1') {
     BOARD_COL_IDS.forEach(function (c) { props.setProperty(BOARD_KEY_PROP[c], 'apab-' + c + '-' + randomKey_()); });
   }
-  // 특정 칸 키만 재발급: rotate=instinct 또는 rotate=instinct,gemini
+  // 특정 칸 키만 재발급: rotate=instinct (관리자 전용)
   var rotated = [];
   String(p.rotate || '').split(',').forEach(function (raw) {
     var c = String(raw || '').trim().toLowerCase();
@@ -913,9 +892,6 @@ function handleBoardSetup_(p) {
       rotated.push(c);
     }
   });
-  // Gemini API 키 설정(관리자만, 값은 응답에 되돌려주지 않음)
-  var gk = String(p.geminiKey || '').trim();
-  if (gk) props.setProperty(PROP_GEMINI_API_KEY, gk);
   var keys = {};
   BOARD_COL_IDS.forEach(function (c) { keys[c] = props.getProperty(BOARD_KEY_PROP[c]); });
   bumpBoardRev_(props);
@@ -924,7 +900,6 @@ function handleBoardSetup_(p) {
     spreadsheetId: ctx.ss.getId(),
     boardKeys: keys,
     rotated: rotated,
-    geminiConfigured: !!boardGeminiKey_(props),
     masterKey: '기존 AGENT_KEY / ADMIN_KEY 가 마스터 키입니다.',
     publicBase: props.getProperty(BOARD_PUBLIC_BASE_PROP) || '',
     columns: BOARD_COL_IDS.map(function (c) { return { id: c, name: BOARD_COL_NAMES[c] }; })
@@ -990,7 +965,7 @@ function handleBoardPending_(p) {
   var actor = boardActor_(p);
   var ss = actor.ss, props = actor.props;
   var col = String(p.col || actor.col || 'pickle').toLowerCase();
-  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / gemini / instinct 중 하나여야 합니다.');
+  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / instinct 중 하나여야 합니다.');
   if (actor.role === 'agent' && col !== actor.col) throw new Error('이 키는 ' + actor.col + ' 칸만 확인할 수 있습니다.');
 
   var now = Date.now();
@@ -1023,25 +998,11 @@ function handleBoardPending_(p) {
   };
 }
 
-function appendBoardMessage_(ss, props, msg, updatedAt) {
-  var lock = LockService.getScriptLock();
-  lock.waitLock(15000);
-  try {
-    ensureBoardSheet_(ss).appendRow([
-      msg.id, msg.col, msg.kind, msg.text, msg.ts, msg.auto ? 1 : 0, msg.pinned ? 1 : 0,
-      msg.replyTo, msg.mediaId, msg.mediaMime, msg.author, updatedAt || msg.ts
-    ]);
-    bumpBoardRev_(props);
-  } finally {
-    lock.releaseLock();
-  }
-}
-
 function handleBoardSend_(p, forcedKind, colDefault) {
   var actor = boardActor_(p);
   var ss = actor.ss, props = actor.props;
   var col = String(forcedKind ? (p.col || colDefault || actor.col || 'pickle') : (p.col || colDefault || actor.col || '')).toLowerCase();
-  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / gemini / instinct 중 하나여야 합니다.');
+  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / instinct 중 하나여야 합니다.');
   var kind = String(forcedKind || p.kind || (actor.role === 'agent' ? 'ai' : 'me')).toLowerCase();
   if (kind !== 'me' && kind !== 'ai') kind = 'me';
   if (actor.role === 'agent') {
@@ -1070,133 +1031,19 @@ function handleBoardSend_(p, forcedKind, colDefault) {
     author: author
   };
 
-  appendBoardMessage_(ss, props, msg, now);
-
-  var out = { ok: true, col: col, message: boardMsgOut_(msg) };
-  // 제미나이 칸에 '내 말'(질문)이 올라오면 같은 요청 안에서 즉시 Gemini 답변을 생성해 등록한다.
-  var autoReplyParam = String(p.autoReply == null ? '' : p.autoReply).toLowerCase();
-  var wantAutoReply = (col === 'gemini' && kind === 'me' && !forcedKind && autoReplyParam !== '0' && autoReplyParam !== 'false');
-  if (wantAutoReply) {
-    out.autoReply = boardGeminiAutoReply_(ss, props, col, msg, image);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    ensureBoardSheet_(ss).appendRow([
+      msg.id, msg.col, msg.kind, msg.text, msg.ts, msg.auto ? 1 : 0, 0,
+      msg.replyTo, msg.mediaId, msg.mediaMime, msg.author, now
+    ]);
+    bumpBoardRev_(props);
+  } finally {
+    lock.releaseLock();
   }
-  return out;
-}
 
-/* ── 제미나이 자동 답변 도우미 ────────────────────────────────────────────── */
-function boardGeminiParseImage_(dataUrl) {
-  if (!dataUrl) return null;
-  var m = /^data:([a-zA-Z0-9.+\/-]+);base64,([\s\S]+)$/.exec(String(dataUrl));
-  if (!m) return null;
-  var mime = m[1].toLowerCase();
-  if (mime.indexOf('image/') !== 0) return null;
-  var b64 = m[2].replace(/\s+/g, '');
-  if (!b64 || b64.length > 2600000) return null;
-  return { mime: mime, data: b64 };
-}
-
-function boardGeminiPrompt_(ss, props, col, questionMsg) {
-  var rows = readBoardRows_(ss);
-  var clearedAt = Number(props.getProperty(boardClearProp_(col)) || 0) || 0;
-  var hist = [];
-  for (var i = 0; i < rows.length; i++) {
-    var r = rows[i];
-    if (r.col !== col || r.id === questionMsg.id) continue;
-    if (r.ts <= clearedAt || r.ts > questionMsg.ts) continue;
-    hist.push(r);
-  }
-  hist = hist.slice(-6);
-  var lines = [];
-  if (hist.length) {
-    lines.push('[최근 대화 맥락]');
-    hist.forEach(function (m) {
-      var t = String(m.text || '').replace(/\s+/g, ' ').trim();
-      if (!t && m.mediaId) t = '(이미지 첨부)';
-      if (t.length > 700) t = t.slice(0, 700) + '…';
-      lines.push((m.kind === 'me' ? '현율님' : (m.author || BOARD_COL_NAMES[col])) + ': ' + t);
-    });
-    lines.push('');
-  }
-  lines.push('[질문]');
-  lines.push(String(questionMsg.text || '').trim() || '(이미지만 첨부됨)');
-  return lines.join('\n');
-}
-
-function boardGeminiGenerate_(ss, props, col, questionMsg, imageDataUrl) {
-  var key = boardGeminiKey_(props);
-  if (!key) return { ok: false, error: 'Gemini API 키가 백엔드에 설정되지 않았습니다.' };
-  var promptText = boardGeminiPrompt_(ss, props, col, questionMsg);
-  var parts = [];
-  var img = boardGeminiParseImage_(imageDataUrl);
-  if (img) parts.push({ inline_data: { mime_type: img.mime, data: img.data } });
-  parts.push({ text: promptText });
-  var lastErr = '';
-  for (var i = 0; i < BOARD_GEMINI_MODELS.length; i++) {
-    var model = BOARD_GEMINI_MODELS[i];
-    var payload = {
-      system_instruction: { parts: [{ text: BOARD_GEMINI_SYSTEM }] },
-      contents: [{ role: 'user', parts: parts }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: 1400 }
-    };
-    try {
-      var res = UrlFetchApp.fetch(BOARD_GEMINI_API + model + ':generateContent', {
-        method: 'post',
-        contentType: 'application/json',
-        headers: { 'x-goog-api-key': key },
-        payload: JSON.stringify(payload),
-        muteHttpExceptions: true
-      });
-      var code = res.getResponseCode();
-      var body = res.getContentText();
-      if (code === 200) {
-        var j = JSON.parse(body);
-        var cand = (j && j.candidates && j.candidates[0]) || null;
-        var out = '';
-        if (cand && cand.content && cand.content.parts) {
-          cand.content.parts.forEach(function (pt) {
-            if (pt && typeof pt.text === 'string' && !pt.thought) out += pt.text;
-          });
-        }
-        out = String(out || '').trim();
-        if (out) return { ok: true, text: out, model: model };
-        lastErr = model + ': 빈 응답' + (cand && cand.finishReason ? ' (' + cand.finishReason + ')' : '');
-      } else {
-        var em = '';
-        try { var ej = JSON.parse(body); em = (ej && ej.error && (ej.error.message || ej.error.status)) || ''; } catch (e2) { em = String(body || '').slice(0, 160); }
-        lastErr = model + ': HTTP ' + code + (em ? ' ' + String(em).slice(0, 160) : '');
-        if (code === 400 || code === 401 || code === 403) break;
-      }
-    } catch (err) {
-      lastErr = model + ': ' + String((err && err.message) || err);
-    }
-  }
-  return { ok: false, error: lastErr || '알 수 없는 오류' };
-}
-
-function boardGeminiAutoReply_(ss, props, col, questionMsg, imageDataUrl) {
-  var started = Date.now();
-  var gen = boardGeminiGenerate_(ss, props, col, questionMsg, imageDataUrl);
-  var errMsg = gen.error || '';
-  var replyText = gen.ok
-    ? gen.text
-    : ('⚠\ufe0f 제미나이 자동 응답 실패: ' + String(errMsg).slice(0, 240) + '\n잠시 후 다시 질문해 주세요.');
-  var now = Date.now();
-  var reply = {
-    id: 'b-' + Utilities.getUuid().slice(0, 8),
-    col: col, kind: 'ai', text: replyText, ts: now, auto: true, pinned: false,
-    replyTo: questionMsg.id, mediaId: '', mediaMime: '', author: BOARD_COL_NAMES[col]
-  };
-  appendBoardMessage_(ss, props, reply, now);
-  // 자동 답변 뒤에는 상태를 '감시 중' 으로 유지·복구한다.
-  var st = boardParseStatus_(props, col);
-  st.status = '감시 중';
-  st.lastCheck = now;
-  st.updatedAt = now;
-  props.setProperty(boardStatusProp_(col), JSON.stringify(st));
-  bumpBoardRev_(props);
-  var out = { ok: !!gen.ok, message: boardMsgOut_(reply), ms: Date.now() - started };
-  if (gen.ok) out.model = gen.model;
-  else out.error = String(errMsg).slice(0, 300);
-  return out;
+  return { ok: true, col: col, message: boardMsgOut_(msg) };
 }
 
 function handleBoardReply_(p) {
@@ -1230,7 +1077,7 @@ function handleBoardClear_(p) {
   var actor = boardActor_(p);
   if (actor.role !== 'master') throw new Error('대화 비우기는 마스터 키로만 할 수 있습니다.');
   var col = String(p.col || '').toLowerCase();
-  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / gemini / instinct 중 하나여야 합니다.');
+  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / instinct 중 하나여야 합니다.');
   var prev = Number(actor.props.getProperty(boardClearProp_(col)) || 0) || 0;
   var clearedAt = Math.max(Date.now(), prev + 1);
   actor.props.setProperty(boardClearProp_(col), String(clearedAt));
@@ -1241,7 +1088,7 @@ function handleBoardClear_(p) {
 function handleBoardStatus_(p) {
   var actor = boardActor_(p);
   var col = String(p.col || actor.col || '').toLowerCase();
-  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / gemini / instinct 중 하나여야 합니다.');
+  if (BOARD_COL_IDS.indexOf(col) < 0) throw new Error('col 은 pickle / muse / instinct 중 하나여야 합니다.');
   if (actor.role === 'agent' && col !== actor.col) throw new Error('이 키는 ' + actor.col + ' 칸 상태만 바꿀 수 있습니다.');
   var status = String(p.status || '감시 중').trim();
   if (BOARD_STATUS_LIST.indexOf(status) < 0) status = '감시 중';
@@ -1335,7 +1182,7 @@ function handleAgentGuide_(p) {
     },
     endpoints: [
       { name: 'board_pending', method: 'POST', body: { action: 'board_pending', col: col, key: '<YOUR_AGENT_KEY>' }, desc: '내 칸의 미응답 질문 확인. 호출할 때마다 "마지막 확인 시각"과 상태("감시 중")가 자동 기록된다. pending: "Y"|"N", count, items[{id,text,ts,author}] 반환.' },
-      { name: 'board_state', method: 'POST', body: { action: 'board_state', key: '<YOUR_AGENT_KEY>' }, desc: '네 칸 전체 대화·상태·pending 스냅샷.' },
+      { name: 'board_state', method: 'POST', body: { action: 'board_state', key: '<YOUR_AGENT_KEY>' }, desc: '세 칸 전체 대화·상태·pending 스냅샷.' },
       { name: 'board_reply', method: 'POST', body: { action: 'board_reply', col: col, key: '<YOUR_AGENT_KEY>', text: '답변 내용', replyTo: '질문 메시지 id', auto: true }, desc: '내 칸에 AI 답 등록. auto 기본 true → 보드에 "자동" 배지. text 는 최대 30,000자.' },
       { name: 'board_status', method: 'POST', body: { action: 'board_status', col: col, key: '<YOUR_AGENT_KEY>', status: '답변 작성 중' }, desc: '상태 변경: "감시 중" | "답변 작성 중" | "대기". 보드 헤더에 표시된다.' },
       { name: 'board_img', method: 'POST', body: { action: 'board_img', key: '<YOUR_AGENT_KEY>', id: '<mediaId>' }, desc: '첨부 이미지 조회(JSON {mime, data:base64}).' }
