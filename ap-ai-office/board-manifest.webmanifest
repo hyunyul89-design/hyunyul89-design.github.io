@@ -1,5 +1,5 @@
 {
-  "name": "🤖 AI 중계 보드 · 피클 · Muse · Instinct",
+  "name": "AI 중계 보드 · 피클 · Muse · Instinct",
   "short_name": "AI 중계 보드",
   "description": "피클 · Muse · Instinct 3칸 실시간 AI 중계 보드.",
   "lang": "ko",
@@ -8,8 +8,8 @@
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
+  "background_color": "#e9effb",
+  "theme_color": "#e9effb",
   "icons": [
     { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

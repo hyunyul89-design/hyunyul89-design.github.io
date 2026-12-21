@@ -5,22 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
-<title>🤖 AI 중계 보드 · 피클 · Muse · Instinct</title>
+<title>AI 중계 보드 · 피클 · Muse · Instinct</title>
 <meta name="description" content="현율님 전용 AI 중계 보드 — 피클 · Muse · Instinct 3칸 대화 중계.">
-<meta name="theme-color" content="#0f172a">
+<meta name="theme-color" content="#e9effb">
 <link rel="manifest" href="board-manifest.webmanifest">
-<link id="favicon" rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%A4%96%3C/text%3E%3C/svg%3E">
+<link id="favicon" rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='26' fill='%2316213e'/%3E%3Ccircle cx='32' cy='54' r='11' fill='%23ff6fa5'/%3E%3Ccircle cx='68' cy='54' r='11' fill='%238b5cf6'/%3E%3Ccircle cx='50' cy='30' r='9' fill='%23f97316'/%3E%3C/svg%3E">
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI 중계 보드">
-<link rel="stylesheet" href="board.css?v=3">
+<link rel="stylesheet" href="board.css?v=7">
 </head>
 <body data-view="cols">
 
 <!-- ================= 로그인 잠금 ================= -->
 <div id="loginOverlay" class="login-overlay">
   <form id="loginForm" class="login-card" autocomplete="off">
-    <div class="login-logo" aria-hidden="true">🤖</div>
+    <div class="login-logo" aria-hidden="true">
+      <span class="av av-pickle">피</span><span class="av av-muse">M</span><span class="av av-instinct">I</span>
+    </div>
     <h1>AI 중계 보드</h1>
     <p class="login-sub">피클 · Muse · Instinct <b>3칸 AI 중계 보드</b><br>비밀번호(토큰)를 입력해야 열립니다.</p>
     <label class="login-label" for="loginKey">접속 비밀번호 (토큰)</label>
@@ -29,171 +31,298 @@
     <input id="loginApi" class="login-input" type="url" placeholder="API 서버 주소 (https://…)" autocomplete="off">
     <p id="loginErr" class="login-err" role="alert" hidden></p>
     <button id="loginBtn" class="login-btn" type="submit">입장</button>
-    <p class="login-note">🔒 입력한 키는 이 브라우저에만 저장되며 공개 저장소·화면에는 노출되지 않습니다.</p>
+    <p class="login-note">입력한 키는 이 브라우저에만 저장되며 공개 저장소·화면에는 노출되지 않습니다.</p>
   </form>
 </div>
 
 <!-- ================= 상단 바 ================= -->
 <header class="topbar">
   <div class="brand">
-    <span class="brand-emoji" aria-hidden="true">🤖</span>
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none"><circle cx="8" cy="14" r="3.2" fill="#ff6fa5"/><circle cx="16" cy="14" r="3.2" fill="#8b5cf6"/><circle cx="12" cy="7.2" r="2.7" fill="#f97316"/></svg>
+    </span>
     <span class="brand-title">AI 중계 보드</span>
-    <span id="connBadge" class="conn-badge connecting" role="status" title="눌러서 새로고침"><span class="conn-dot"></span><span id="connText">연결 중…</span></span>
+    <button id="connBadge" class="conn-badge connecting" type="button" title="눌러서 새로고침"><span class="conn-dot"></span><span id="connText">연결 중…</span></button>
   </div>
   <div class="top-tools">
+    <div class="seg main-tabs" role="tablist" aria-label="화면 전환">
+      <button id="tabBoard" class="seg-btn on" type="button" data-tab="board" role="tab" aria-selected="true">중계 보드</button>
+      <button id="tabStudio" class="seg-btn" type="button" data-tab="studio" role="tab" aria-selected="false">팀 스튜디오</button>
+    </div>
+    <div id="layoutToggle" class="seg layout-toggle" role="group" aria-label="보드 레이아웃">
+      <button id="viewCols" class="seg-btn on" type="button" data-layout="cols">3열 보기</button>
+      <button id="viewGrid" class="seg-btn" type="button" data-layout="grid2">2줄 보기</button>
+    </div>
     <div class="search-wrap">
-      <span class="search-ico" aria-hidden="true">🔍</span>
+      <span class="search-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></span>
       <input id="searchInput" type="search" placeholder="대화 검색" aria-label="대화 검색" autocomplete="off">
       <button id="searchClear" class="search-clear" type="button" hidden aria-label="검색 지우기">✕</button>
     </div>
-    <button id="btnNotify" class="tool-btn" type="button" aria-pressed="false">🔔 알림 켜기</button>
-    <div class="view-toggle" role="group" aria-label="보기 전환">
-      <button id="viewCols" class="vt on" type="button" data-view="cols">3열 보기</button>
-      <button id="viewGrid" class="vt" type="button" data-view="grid2">2줄 보기</button>
-    </div>
-    <button id="btnLogout" class="tool-btn" type="button">로그아웃</button>
+    <button id="btnSearchMobile" class="icon-btn mobile-only" type="button" aria-label="검색" title="검색">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg>
+    </button>
+    <button id="btnNotify" class="icon-btn" type="button" aria-pressed="false" aria-label="새 답 알림" title="새 답 알림">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></svg>
+    </button>
+    <button id="btnLogout" class="icon-btn" type="button" aria-label="로그아웃" title="로그아웃">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l5-5-5-5"/><path d="M15 12H3"/></svg>
+    </button>
   </div>
 </header>
 
-<!-- ================= 모바일 탭 ================= -->
-<nav id="mobTabs" class="mob-tabs" role="tablist" aria-label="AI 칸 선택">
-  <button class="mob-tab active" type="button" role="tab" data-col="pickle" aria-selected="true">
-    <span class="mob-emoji" aria-hidden="true">🐰</span>피클<span class="tab-dot" hidden aria-label="새 답"></span>
-  </button>
-  <button class="mob-tab" type="button" role="tab" data-col="muse" aria-selected="false">
-    <span class="mob-emoji" aria-hidden="true">🐳</span>Muse<span class="tab-dot" hidden aria-label="새 답"></span>
-  </button>
-  <button class="mob-tab" type="button" role="tab" data-col="instinct" aria-selected="false">
-    <span class="mob-emoji" aria-hidden="true">⚡</span>Instinct<span class="tab-dot" hidden aria-label="새 답"></span>
-  </button>
-</nav>
+<!-- ================= 팀 스튜디오 ================= -->
+<section id="studio" class="studio" aria-label="팀 스튜디오">
+  <div class="studio-head">
+    <div class="studio-intro">
+      <h2>팀 스튜디오</h2>
+      <p>세 AI의 확인 상태와 최근 작업을 한눈에 보고, 고른 AI에게 한 번에 지시하세요.</p>
+    </div>
+    <div class="studio-tools">
+      <span class="studio-selcount" id="studioSelCount">0곳 선택됨</span>
+    </div>
+  </div>
+  <div id="studioCards" class="studio-cards"></div>
+</section>
 
 <!-- ================= 보드 (3칸) ================= -->
 <main id="board" class="board" aria-label="AI 중계 보드">
   <section class="col col-pickle" data-col="pickle" aria-label="피클 칸">
     <header class="col-head">
       <div class="col-title">
-        <span class="col-emoji" aria-hidden="true">🐰</span>
-        <h2>피클</h2>
-        <span class="col-status" id="status-pickle">확인 중…</span>
+        <span class="av av-pickle" aria-hidden="true">피</span>
+        <div class="col-id">
+          <h2>피클</h2>
+          <span class="col-role">총괄 팀장</span>
+        </div>
       </div>
-      <button class="btn-clear" type="button" data-col="pickle">대화 비우기</button>
+      <div class="col-head-right">
+        <span class="col-badge unseen" id="status-pickle"><i class="dot"></i><b>미확인</b></span>
+        <button class="col-clear" type="button" data-col="pickle" title="대화 비우기" aria-label="피클 대화 비우기">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 12h10l1-12"/></svg>
+        </button>
+      </div>
     </header>
+    <div class="rolebar" data-col="pickle">
+      <button class="rolebar-toggle" type="button" aria-expanded="false"><span class="rolebar-k">역할</span><span class="rolebar-sum">총괄 · 구현 · 배포 · 최종검수</span><svg class="rolebar-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="rolebar-body" hidden>지시를 정리해 직접 구현·배포하고, 다른 AI의 결과까지 최종 검수하는 총괄 팀장이에요.</div>
+    </div>
     <div class="pinbar" id="pinbar-pickle" hidden></div>
-    <div class="msgs" id="msgs-pickle" aria-live="polite"></div>
+    <div class="msgs-wrap">
+      <div class="msgs" id="msgs-pickle" aria-live="polite"></div>
+      <button class="new-jump" id="newjump-pickle" data-col="pickle" type="button" hidden>새 메시지 ↓</button>
+    </div>
     <div class="composer" data-col="pickle">
-      <div class="mode-tabs" role="group" aria-label="입력 모드">
-        <button class="mode-tab on" type="button" data-kind="me">내 말</button>
-        <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+      <div class="reply-bar" hidden>
+        <span class="reply-tag">답장</span><span class="reply-text"></span>
+        <button class="reply-cancel" type="button" aria-label="답장 취소">✕</button>
+      </div>
+      <div class="quick-chips" aria-label="빠른 지시">
+        <button class="chip" type="button" data-chip="status">진행현황 요약</button>
+        <button class="chip" type="button" data-chip="review">교차검수 요청</button>
+        <button class="chip" type="button" data-chip="handoff">핸드오프 전달</button>
+      </div>
+      <div class="composer-row">
+        <div class="mode-tabs" role="group" aria-label="입력 모드">
+          <button class="mode-tab on" type="button" data-kind="me">내 말</button>
+          <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+        </div>
       </div>
       <div class="attach-preview" hidden>
-        <img alt="첨부 미리보기"><span class="attach-name"></span>
+        <img alt="첨부 미리보기">
+        <span class="file-ico" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span>
+        <span class="attach-name"></span>
         <button class="attach-remove" type="button" aria-label="첨부 취소">✕</button>
       </div>
       <div class="input-row">
-        <button class="attach-btn" type="button" title="이미지 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지 첨부">📎</button>
-        <input class="file-input" type="file" accept="image/*" hidden>
-        <textarea class="msg-input" rows="2" placeholder="메시지 입력 (Enter 전송 · Shift+Enter 줄바꿈)" title="이미지 붙여넣기(Ctrl+V)·드래그 앤 드롭도 됩니다" aria-label="피클 칸 메시지 입력"></textarea>
-        <button class="send-btn" type="button">보내기</button>
+        <button class="attach-btn" type="button" title="이미지·파일 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지·파일 첨부">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2"/></svg>
+        </button>
+        <input class="file-input" type="file" accept="image/*,.pdf,.txt,.csv,.md,.json,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.hwp,.hwpx" hidden>
+        <textarea class="msg-input" rows="1" placeholder="메시지 입력 · Enter 전송, Shift+Enter 줄바꿈" aria-label="피클 칸 메시지 입력"></textarea>
+        <button class="send-btn" type="button" aria-label="보내기">보내기</button>
       </div>
-      <div class="drop-hint" aria-hidden="true">이미지를 여기에 놓으면 첨부됩니다</div>
+      <div class="drop-hint" aria-hidden="true">여기에 놓으면 첨부돼요</div>
     </div>
   </section>
 
   <section class="col col-muse" data-col="muse" aria-label="Muse 칸">
     <header class="col-head">
       <div class="col-title">
-        <span class="col-emoji" aria-hidden="true">🐳</span>
-        <h2>Muse</h2>
-        <span class="col-status" id="status-muse">확인 중…</span>
+        <span class="av av-muse" aria-hidden="true">M</span>
+        <div class="col-id">
+          <h2>Muse</h2>
+          <span class="col-role">기획·리서치</span>
+        </div>
       </div>
-      <button class="btn-clear" type="button" data-col="muse">대화 비우기</button>
+      <div class="col-head-right">
+        <span class="col-badge unseen" id="status-muse"><i class="dot"></i><b>미확인</b></span>
+        <button class="col-clear" type="button" data-col="muse" title="대화 비우기" aria-label="Muse 대화 비우기">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 12h10l1-12"/></svg>
+        </button>
+      </div>
     </header>
+    <div class="rolebar" data-col="muse">
+      <button class="rolebar-toggle" type="button" aria-expanded="false"><span class="rolebar-k">역할</span><span class="rolebar-sum">기획 · 리서치 · SNS · QA</span><svg class="rolebar-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="rolebar-body" hidden>기획과 리서치, SNS 초안, 다른 AI 결과물의 QA 검수를 맡아요.</div>
+    </div>
     <div class="pinbar" id="pinbar-muse" hidden></div>
-    <div class="msgs" id="msgs-muse" aria-live="polite"></div>
+    <div class="msgs-wrap">
+      <div class="msgs" id="msgs-muse" aria-live="polite"></div>
+      <button class="new-jump" id="newjump-muse" data-col="muse" type="button" hidden>새 메시지 ↓</button>
+    </div>
     <div class="composer" data-col="muse">
-      <div class="mode-tabs" role="group" aria-label="입력 모드">
-        <button class="mode-tab on" type="button" data-kind="me">내 말</button>
-        <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+      <div class="reply-bar" hidden>
+        <span class="reply-tag">답장</span><span class="reply-text"></span>
+        <button class="reply-cancel" type="button" aria-label="답장 취소">✕</button>
+      </div>
+      <div class="quick-chips" aria-label="빠른 지시">
+        <button class="chip" type="button" data-chip="status">진행현황 요약</button>
+        <button class="chip" type="button" data-chip="review">교차검수 요청</button>
+        <button class="chip" type="button" data-chip="handoff">핸드오프 전달</button>
+      </div>
+      <div class="composer-row">
+        <div class="mode-tabs" role="group" aria-label="입력 모드">
+          <button class="mode-tab on" type="button" data-kind="me">내 말</button>
+          <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+        </div>
       </div>
       <div class="attach-preview" hidden>
-        <img alt="첨부 미리보기"><span class="attach-name"></span>
+        <img alt="첨부 미리보기">
+        <span class="file-ico" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span>
+        <span class="attach-name"></span>
         <button class="attach-remove" type="button" aria-label="첨부 취소">✕</button>
       </div>
       <div class="input-row">
-        <button class="attach-btn" type="button" title="이미지 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지 첨부">📎</button>
-        <input class="file-input" type="file" accept="image/*" hidden>
-        <textarea class="msg-input" rows="2" placeholder="메시지 입력 (Enter 전송 · Shift+Enter 줄바꿈)" title="이미지 붙여넣기(Ctrl+V)·드래그 앤 드롭도 됩니다" aria-label="Muse 칸 메시지 입력"></textarea>
-        <button class="send-btn" type="button">보내기</button>
+        <button class="attach-btn" type="button" title="이미지·파일 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지·파일 첨부">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2"/></svg>
+        </button>
+        <input class="file-input" type="file" accept="image/*,.pdf,.txt,.csv,.md,.json,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.hwp,.hwpx" hidden>
+        <textarea class="msg-input" rows="1" placeholder="메시지 입력 · Enter 전송, Shift+Enter 줄바꿈" aria-label="Muse 칸 메시지 입력"></textarea>
+        <button class="send-btn" type="button" aria-label="보내기">보내기</button>
       </div>
-      <div class="drop-hint" aria-hidden="true">이미지를 여기에 놓으면 첨부됩니다</div>
+      <div class="drop-hint" aria-hidden="true">여기에 놓으면 첨부돼요</div>
     </div>
   </section>
 
   <section class="col col-instinct" data-col="instinct" aria-label="Instinct 칸">
     <header class="col-head">
       <div class="col-title">
-        <span class="col-emoji" aria-hidden="true">⚡</span>
-        <h2>Instinct</h2>
-        <span class="col-status" id="status-instinct">확인 중…</span>
+        <span class="av av-instinct" aria-hidden="true">I</span>
+        <div class="col-id">
+          <h2>Instinct</h2>
+          <span class="col-role">텔레그램 AI</span>
+        </div>
       </div>
-      <button class="btn-clear" type="button" data-col="instinct">대화 비우기</button>
+      <div class="col-head-right">
+        <span class="col-badge unseen" id="status-instinct"><i class="dot"></i><b>미확인</b></span>
+        <button class="col-clear" type="button" data-col="instinct" title="대화 비우기" aria-label="Instinct 대화 비우기">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 12h10l1-12"/></svg>
+        </button>
+      </div>
     </header>
+    <div class="rolebar" data-col="instinct">
+      <button class="rolebar-toggle" type="button" aria-expanded="false"><span class="rolebar-k">역할</span><span class="rolebar-sum">보조 조사 · 교차검수</span><svg class="rolebar-chev" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="rolebar-body" hidden>보조 조사와 다른 AI 답변의 교차 검수를 맡아요.</div>
+    </div>
     <div class="pinbar" id="pinbar-instinct" hidden></div>
-    <div class="msgs" id="msgs-instinct" aria-live="polite"></div>
+    <div class="msgs-wrap">
+      <div class="msgs" id="msgs-instinct" aria-live="polite"></div>
+      <button class="new-jump" id="newjump-instinct" data-col="instinct" type="button" hidden>새 메시지 ↓</button>
+    </div>
     <div class="composer" data-col="instinct">
-      <div class="mode-tabs" role="group" aria-label="입력 모드">
-        <button class="mode-tab on" type="button" data-kind="me">내 말</button>
-        <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+      <div class="reply-bar" hidden>
+        <span class="reply-tag">답장</span><span class="reply-text"></span>
+        <button class="reply-cancel" type="button" aria-label="답장 취소">✕</button>
+      </div>
+      <div class="quick-chips" aria-label="빠른 지시">
+        <button class="chip" type="button" data-chip="status">진행현황 요약</button>
+        <button class="chip" type="button" data-chip="review">교차검수 요청</button>
+        <button class="chip" type="button" data-chip="handoff">핸드오프 전달</button>
+      </div>
+      <div class="composer-row">
+        <div class="mode-tabs" role="group" aria-label="입력 모드">
+          <button class="mode-tab on" type="button" data-kind="me">내 말</button>
+          <button class="mode-tab" type="button" data-kind="ai">AI 답 붙이기</button>
+        </div>
       </div>
       <div class="attach-preview" hidden>
-        <img alt="첨부 미리보기"><span class="attach-name"></span>
+        <img alt="첨부 미리보기">
+        <span class="file-ico" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span>
+        <span class="attach-name"></span>
         <button class="attach-remove" type="button" aria-label="첨부 취소">✕</button>
       </div>
       <div class="input-row">
-        <button class="attach-btn" type="button" title="이미지 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지 첨부">📎</button>
-        <input class="file-input" type="file" accept="image/*" hidden>
-        <textarea class="msg-input" rows="2" placeholder="메시지 입력 (Enter 전송 · Shift+Enter 줄바꿈)" title="이미지 붙여넣기(Ctrl+V)·드래그 앤 드롭도 됩니다" aria-label="Instinct 칸 메시지 입력"></textarea>
-        <button class="send-btn" type="button">보내기</button>
+        <button class="attach-btn" type="button" title="이미지·파일 첨부 (붙여넣기·드래그도 가능)" aria-label="이미지·파일 첨부">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2"/></svg>
+        </button>
+        <input class="file-input" type="file" accept="image/*,.pdf,.txt,.csv,.md,.json,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.hwp,.hwpx" hidden>
+        <textarea class="msg-input" rows="1" placeholder="메시지 입력 · Enter 전송, Shift+Enter 줄바꿈" aria-label="Instinct 칸 메시지 입력"></textarea>
+        <button class="send-btn" type="button" aria-label="보내기">보내기</button>
       </div>
-      <div class="drop-hint" aria-hidden="true">이미지를 여기에 놓으면 첨부됩니다</div>
+      <div class="drop-hint" aria-hidden="true">여기에 놓으면 첨부돼요</div>
     </div>
   </section>
 </main>
 
-<!-- ================= 하단 일괄 전송 바 ================= -->
-<footer class="bulkbar" aria-label="고른 칸에 같은 질문 보내기">
-  <div class="bulk-checks">
-    <label class="chk"><input type="checkbox" id="chk-all"> <span>전체</span></label>
-    <label class="chk"><input type="checkbox" class="chk-col" data-col="pickle"> <span>피클</span></label>
-    <label class="chk"><input type="checkbox" class="chk-col" data-col="muse"> <span>Muse</span></label>
-    <label class="chk"><input type="checkbox" class="chk-col" data-col="instinct"> <span>Instinct</span></label>
+<!-- ================= 하단 멀티 선택 전송 바 (보드·스튜디오 공용) ================= -->
+<footer class="bulkbar" id="bulkBar" aria-label="고른 칸에 같은 메시지 보내기">
+  <div class="bulk-checks" role="group" aria-label="보낼 칸 선택">
+    <label class="chk chk-all"><input type="checkbox" id="chk-all"> <span>전체</span></label>
+    <label class="chk chk-col-wrap"><input type="checkbox" class="chk-col" data-col="pickle"> <span class="av av-pickle xs" aria-hidden="true">피</span><span>피클</span></label>
+    <label class="chk chk-col-wrap"><input type="checkbox" class="chk-col" data-col="muse"> <span class="av av-muse xs" aria-hidden="true">M</span><span>Muse</span></label>
+    <label class="chk chk-col-wrap"><input type="checkbox" class="chk-col" data-col="instinct"> <span class="av av-instinct xs" aria-hidden="true">I</span><span>Instinct</span></label>
   </div>
   <div class="bulk-input-row">
-    <input id="bulkInput" type="text" placeholder="고른 칸에 같은 질문 보내기" aria-label="고른 칸에 같은 질문 보내기" autocomplete="off">
-    <button id="btnBulk" class="primary" type="button">고른 칸에 보내기</button>
+    <button id="bulkAttachBtn" class="attach-btn sm" type="button" title="이미지·파일 첨부" aria-label="이미지·파일 첨부">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l9-9a3.3 3.3 0 0 1 4.7 4.7l-9 9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2"/></svg>
+    </button>
+    <input id="bulkFile" type="file" accept="image/*,.pdf,.txt,.csv,.md,.json,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.hwp,.hwpx" hidden>
+    <span id="bulkAttachName" class="bulk-attach-name" hidden></span>
+    <input id="bulkInput" type="text" placeholder="고른 칸에 같은 메시지 보내기" aria-label="고른 칸에 같은 메시지 보내기" autocomplete="off">
+    <button id="btnBulk" class="primary" type="button">고른 칸에 보내기 (0)</button>
   </div>
 </footer>
 
-<!-- ================= 확대 / 확인 / 토스트 ================= -->
-<div id="lightbox" class="lightbox" hidden role="dialog" aria-label="이미지 확대">
+<!-- ================= 모바일 하단 탭바 ================= -->
+<nav id="bottomNav" class="bottom-nav" aria-label="하단 탭">
+  <button class="bn-item active" type="button" data-nav="pickle">
+    <span class="av av-pickle sm" aria-hidden="true">피</span><span class="bn-label">피클</span><span class="tab-dot" data-dot="pickle" hidden></span>
+  </button>
+  <button class="bn-item" type="button" data-nav="muse">
+    <span class="av av-muse sm" aria-hidden="true">M</span><span class="bn-label">Muse</span><span class="tab-dot" data-dot="muse" hidden></span>
+  </button>
+  <button class="bn-item" type="button" data-nav="instinct">
+    <span class="av av-instinct sm" aria-hidden="true">I</span><span class="bn-label">Instinct</span><span class="tab-dot" data-dot="instinct" hidden></span>
+  </button>
+  <button class="bn-item" type="button" data-nav="studio">
+    <span class="bn-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg></span><span class="bn-label">스튜디오</span>
+  </button>
+</nav>
+
+<!-- ================= 컨텍스트 메뉴 / 핸드오프 / 라이트박스 / 확인 모달 / 토스트 ================= -->
+<div id="ctxMenu" class="ctx-menu" hidden role="menu" aria-label="메시지 메뉴"></div>
+
+<div id="handoffPop" class="handoff-pop" hidden role="menu" aria-label="다른 AI에게 전달"></div>
+
+<div id="lightbox" class="lightbox" hidden role="dialog" aria-label="첨부 확대">
   <button id="lightboxClose" class="lightbox-close" type="button" aria-label="닫기">✕</button>
   <img id="lightboxImg" alt="첨부 이미지 확대">
+  <div id="lightboxCap" class="lightbox-cap"></div>
 </div>
 
 <div id="confirmModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
   <div class="modal-card">
-    <h3 id="confirmTitle">대화 비우기</h3>
-    <p id="confirmText">이 칸의 대화를 모두 비웁니다. 계속할까요?</p>
+    <h3 id="confirmTitle">확인</h3>
+    <p id="confirmText"></p>
     <div class="modal-actions">
-      <button id="confirmCancel" class="tool-btn" type="button">취소</button>
-      <button id="confirmOk" class="danger-btn" type="button">비우기</button>
+      <button id="confirmCancel" class="ghost-btn" type="button">취소</button>
+      <button id="confirmOk" class="danger-btn" type="button">확인</button>
     </div>
   </div>
 </div>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="board.js?v=3"></script>
+<script src="board.js?v=7"></script>
 </body>
 </html>

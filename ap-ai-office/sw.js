@@ -1,5 +1,5 @@
-/* AP AI 오피스 · service worker (PWA) */
-const CACHE = 'apao-v6';
+/* AP AI 오피스 · service worker (PWA) · v7 */
+const CACHE = 'apao-v7';
 const CORE = [
   './',
   './index.html',
@@ -7,8 +7,9 @@ const CORE = [
   './app.js',
   './playbook.js',
   './board.html',
-  './board.css',
-  './board.js',
+  './board.css?v=7',
+  './board.js?v=7',
+  './board-manifest.webmanifest',
   './manifest.webmanifest',
   './assets/office-hero.jpg',
   './assets/icon-192.png',
@@ -17,7 +18,9 @@ const CORE = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(CORE).catch(() => {})).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then((cache) => Promise.all(CORE.map((u) => cache.add(u).catch(() => null))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -48,6 +51,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // 정적 자산: 캐시 우선(버전 쿼리로 캐시 무효화), 없으면 네트워크
   event.respondWith(
     caches.match(req).then((hit) => {
       if (hit) return hit;

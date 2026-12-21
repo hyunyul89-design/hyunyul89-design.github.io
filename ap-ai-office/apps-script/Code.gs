@@ -37,7 +37,7 @@
 var PROP_SS = 'APAO_SPREADSHEET_ID';
 var PROP_ADMIN_KEY = 'APAO_ADMIN_KEY';
 var PROP_AGENT_KEY = 'APAO_AGENT_KEY';
-var APP_VERSION = '1.1';
+var APP_VERSION = '1.2';
 var MAX_TEXT = 4000;
 var MAX_MESSAGES_PER_ROOM_READ = 30;
 
@@ -140,6 +140,9 @@ function route_(p, callback, method) {
         break;
       case 'board_clear':
         out = handleBoardClear_(p);
+        break;
+      case 'board_delete':
+        out = handleBoardDelete_(p);
         break;
       case 'board_pending':
         out = handleBoardPending_(p);
@@ -728,12 +731,22 @@ var BOARD_COL_IDS = ['pickle', 'muse', 'instinct'];
 var BOARD_COL_NAMES = { pickle: '피클', muse: 'Muse', instinct: 'Instinct' };
 var BOARD_STATUS_LIST = ['감시 중', '답변 작성 중', '대기'];
 var BOARD_SHEET = 'Board';
-var BOARD_HEADERS = ['id', 'col', 'kind', 'text', 'ts', 'auto', 'pinned', 'replyTo', 'mediaId', 'mediaMime', 'author', 'updatedAt'];
+var BOARD_HEADERS = ['id', 'col', 'kind', 'text', 'ts', 'auto', 'pinned', 'replyTo', 'mediaId', 'mediaMime', 'author', 'updatedAt', 'clientMsgId', 'mediaName', 'mediaSize', 'handoffFrom', 'handoffType', 'handoffRef'];
 var BOARD_KEY_PROP = { pickle: 'APAO_BOARD_KEY_PICKLE', muse: 'APAO_BOARD_KEY_MUSE', instinct: 'APAO_BOARD_KEY_INSTINCT' };
 var BOARD_REV_PROP = 'APAO_BOARD_REV';
 var BOARD_PUBLIC_BASE_PROP = 'APAO_BOARD_PUBLIC_BASE';
 var BOARD_IMG_SHEET = 'BoardImg';
-var BOARD_IMG_HEADERS = ['mediaId', 'seq', 'mime', 'data'];
+var BOARD_IMG_HEADERS = ['mediaId', 'seq', 'mime', 'data', 'name'];
+var BOARD_IMG_MAX_B64 = 3000000;
+var BOARD_FILE_MIMES = [
+  'application/pdf', 'text/plain', 'text/csv', 'text/markdown', 'application/json', 'application/xml',
+  'application/zip', 'application/x-zip-compressed', 'application/x-hwp', 'application/haansofthwp',
+  'application/vnd.hancom.hwp', 'application/vnd.hancom.hwpx', 'application/octet-stream',
+  'application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+];
 var BOARD_IMG_CHUNK = 40000;
 var BOARD_MAX_TEXT = 30000;
 var BOARD_STATE_CAP = 300;
@@ -754,6 +767,20 @@ function ensureBoardSetup_() {
   return { ss: ctx.ss, props: props };
 }
 
+function ensureHeaderRow_(sh, headers) {
+  if (sh.getMaxColumns() < headers.length) {
+    sh.insertColumnsAfter(sh.getMaxColumns(), headers.length - sh.getMaxColumns());
+  }
+  var cur = sh.getRange(1, 1, 1, headers.length).getValues()[0];
+  var needs = false;
+  for (var i = 0; i < headers.length; i++) {
+    if (String(cur[i] == null ? '' : cur[i]) !== headers[i]) { needs = true; break; }
+  }
+  if (needs) {
+    sh.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold').setBackground('#ffe3ef');
+  }
+}
+
 function ensureBoardImgSheet_(ss) {
   var sh = ss.getSheetByName(BOARD_IMG_SHEET);
   if (!sh) {
@@ -761,6 +788,8 @@ function ensureBoardImgSheet_(ss) {
     sh.appendRow(BOARD_IMG_HEADERS);
     sh.setFrozenRows(1);
     sh.getRange(1, 1, 1, BOARD_IMG_HEADERS.length).setFontWeight('bold').setBackground('#ffe3ef');
+  } else {
+    ensureHeaderRow_(sh, BOARD_IMG_HEADERS);
   }
   return sh;
 }
@@ -772,6 +801,8 @@ function ensureBoardSheet_(ss) {
     sh.appendRow(BOARD_HEADERS);
     sh.setFrozenRows(1);
     sh.getRange(1, 1, 1, BOARD_HEADERS.length).setFontWeight('bold').setBackground('#ffe3ef');
+  } else {
+    ensureHeaderRow_(sh, BOARD_HEADERS);
   }
   return sh;
 }
@@ -808,13 +839,16 @@ function bumpBoardRev_(props) {
 
 function boardParseStatus_(props, col) {
   var raw = props.getProperty(boardStatusProp_(col));
-  var st = { status: '', lastCheck: 0, updatedAt: 0 };
+  var st = { status: '', lastCheck: 0, lastSeenAt: 0, updatedAt: 0 };
   if (raw) {
     try {
       var o = JSON.parse(raw);
       if (o && typeof o === 'object') {
         st.status = String(o.status || '');
         st.lastCheck = Number(o.lastCheck) || 0;
+        st.lastSeenAt = Number(o.lastSeenAt || o.lastCheck) || 0;
+        if (st.lastSeenAt > st.lastCheck) st.lastCheck = st.lastSeenAt;
+        if (st.lastCheck > st.lastSeenAt) st.lastSeenAt = st.lastCheck;
         st.updatedAt = Number(o.updatedAt) || 0;
       }
     } catch (e) {}
@@ -843,7 +877,13 @@ function readBoardRows_(ss) {
       replyTo: String(r[7] || ''),
       mediaId: String(r[8] || ''),
       mediaMime: String(r[9] || ''),
-      author: String(r[10] || '')
+      author: String(r[10] || ''),
+      clientMsgId: String(r[12] || ''),
+      mediaName: String(r[13] || ''),
+      mediaSize: Number(r[14]) || 0,
+      handoffFrom: String(r[15] || ''),
+      handoffType: String(r[16] || ''),
+      handoffRef: String(r[17] || '')
     });
   }
   out.sort(function (a, b) { return a.ts - b.ts; });
@@ -851,11 +891,16 @@ function readBoardRows_(ss) {
 }
 
 function boardMsgOut_(m) {
+  var isImg = !!m.mediaId && String(m.mediaMime || '').toLowerCase().indexOf('image/') === 0;
   return {
     id: m.id, col: m.col, kind: m.kind, text: m.text, ts: m.ts,
     auto: m.auto, pinned: m.pinned, replyTo: m.replyTo,
-    mediaId: m.mediaId, mediaMime: m.mediaMime, hasImage: !!m.mediaId,
-    author: m.author
+    mediaId: m.mediaId, mediaMime: m.mediaMime, hasImage: isImg,
+    author: m.author,
+    hasAttachment: !!m.mediaId,
+    mediaName: m.mediaName || '', mediaSize: Number(m.mediaSize) || 0,
+    clientMsgId: m.clientMsgId || '',
+    handoffFrom: m.handoffFrom || '', handoffType: m.handoffType || '', handoffRef: m.handoffRef || ''
   };
 }
 
@@ -910,10 +955,21 @@ function handleBoardState_(p) {
   var actor = boardActor_(p);
   var ss = actor.ss, props = actor.props;
   var rev = String(props.getProperty(BOARD_REV_PROP) || '0');
+  var nocache = String(p.nocache || '') === '1';
+
+  // 경량 폴링: 클라이언트가 마지막으로 본 rev 를 보내면 변경이 없을 때 아주 작은 응답만 돌려준다.
+  if (!nocache && p.rev !== undefined && p.rev !== null && String(p.rev) !== '' && String(p.rev) === rev) {
+    return {
+      ok: true, unchanged: true, rev: Number(rev) || 0,
+      board: { name: 'AI 중계 보드', version: '6.6' },
+      viewer: { role: actor.role, col: actor.col }
+    };
+  }
+
   var cache = CacheService.getScriptCache();
-  var ck = 'apao_board_state_v2_' + rev;
+  var ck = 'apao_board_state_v3_' + rev;
   var hit = null;
-  if (String(p.nocache || '') !== '1') {
+  if (!nocache) {
     try { hit = cache.get(ck); } catch (e) {}
   }
   if (hit) {
@@ -930,8 +986,15 @@ function handleBoardState_(p) {
   BOARD_COL_IDS.forEach(function (cid) {
     var clearedAt = Number(props.getProperty(boardClearProp_(cid)) || 0) || 0;
     var msgs = [];
+    var lastAiTs = 0, lastMeTs = 0, lastAnyTs = 0;
     for (var i = 0; i < rows.length; i++) {
-      if (rows[i].col === cid && rows[i].ts > clearedAt) msgs.push(boardMsgOut_(rows[i]));
+      if (rows[i].col === cid && rows[i].ts > clearedAt) {
+        var mo = boardMsgOut_(rows[i]);
+        msgs.push(mo);
+        if (mo.ts > lastAnyTs) lastAnyTs = mo.ts;
+        if (mo.kind === 'ai') { if (mo.ts > lastAiTs) lastAiTs = mo.ts; }
+        else { if (mo.ts > lastMeTs) lastMeTs = mo.ts; }
+      }
     }
     if (msgs.length > BOARD_STATE_CAP) msgs = msgs.slice(-BOARD_STATE_CAP);
     var pendingItems = boardPendingItems_(rows, cid, clearedAt);
@@ -944,13 +1007,18 @@ function handleBoardState_(p) {
       pending: pendingItems.length ? 'Y' : 'N',
       pendingCount: pendingItems.length,
       lastCheck: st.lastCheck,
-      status: st.status || ''
+      lastSeenAt: st.lastSeenAt || st.lastCheck,
+      status: st.status || '',
+      lastReplyAt: lastAiTs,
+      lastMeAt: lastMeTs,
+      lastMessageAt: lastAnyTs
     };
   });
 
   var out = {
     ok: true,
-    board: { name: 'AI 중계 보드', version: '1.0' },
+    rev: Number(rev) || 0,
+    board: { name: 'AI 중계 보드', version: '6.6' },
     columns: cols,
     viewer: { role: actor.role, col: actor.col }
   };
@@ -971,6 +1039,7 @@ function handleBoardPending_(p) {
   var now = Date.now();
   var st = boardParseStatus_(props, col);
   st.lastCheck = now;
+  st.lastSeenAt = now;
   st.updatedAt = now;
   if (p.status && BOARD_STATUS_LIST.indexOf(String(p.status)) >= 0) st.status = String(p.status);
   else if (!st.status) st.status = '감시 중';
@@ -981,9 +1050,12 @@ function handleBoardPending_(p) {
   var rows = readBoardRows_(ss);
   var items = boardPendingItems_(rows, col, clearedAt);
   var itemsOut = items.slice(-30).map(function (m) {
+    var isImg = !!m.mediaId && String(m.mediaMime || '').toLowerCase().indexOf('image/') === 0;
     return {
       id: m.id, text: m.text, ts: m.ts, author: m.author, auto: m.auto,
-      replyTo: m.replyTo, mediaId: m.mediaId, hasImage: !!m.mediaId
+      replyTo: m.replyTo, mediaId: m.mediaId, hasImage: isImg,
+      hasAttachment: !!m.mediaId, mediaName: m.mediaName || '', mediaSize: Number(m.mediaSize) || 0,
+      handoffFrom: m.handoffFrom || '', handoffType: m.handoffType || '', handoffRef: m.handoffRef || ''
     };
   });
   return {
@@ -994,6 +1066,7 @@ function handleBoardPending_(p) {
     items: itemsOut,
     status: st.status,
     lastCheck: st.lastCheck,
+    lastSeenAt: st.lastSeenAt,
     clearedAt: clearedAt
   };
 }
@@ -1012,11 +1085,17 @@ function handleBoardSend_(p, forcedKind, colDefault) {
 
   var text = String(p.text == null ? '' : p.text).trim();
   var image = p.image ? String(p.image) : '';
-  if (!text && !image) throw new Error('text 가 비어 있습니다.');
+  var fileData = p.attachment ? String(p.attachment) : (p.file ? String(p.file) : '');
+  var dataUrl = image || fileData;
+  var fileName = String(p.fileName || p.name || '').trim().slice(0, 120);
+  if (!text && !dataUrl) throw new Error('text 가 비어 있습니다.');
   if (text.length > BOARD_MAX_TEXT) text = text.slice(0, BOARD_MAX_TEXT);
 
-  var media = { id: '', mime: '' };
-  if (image) media = saveBoardImage_(ss, image);
+  var clientMsgId = String(p.clientMsgId || p.client_msg_id || '').trim().slice(0, 80);
+  var handoffFrom = String(p.handoffFrom || '').trim().toLowerCase();
+  if (BOARD_COL_IDS.indexOf(handoffFrom) < 0) handoffFrom = '';
+  var handoffType = String(p.handoffType || '').trim().toLowerCase().slice(0, 24);
+  var handoffRef = String(p.handoffRef || '').trim().slice(0, 60);
 
   var now = Date.now();
   var author = String(p.author || '').trim() || (kind === 'ai' ? BOARD_COL_NAMES[col] : '김현율');
@@ -1024,26 +1103,44 @@ function handleBoardSend_(p, forcedKind, colDefault) {
   var auto = (p.auto === false || autoParam === '0' || autoParam === 'false') ? false
            : (p.auto === true || autoParam === '1' || autoParam === 'true' || actor.role === 'agent');
 
-  var msg = {
-    id: 'b-' + Utilities.getUuid().slice(0, 8),
-    col: col, kind: kind, text: text, ts: now, auto: auto, pinned: false,
-    replyTo: String(p.replyTo || '').trim(), mediaId: media.id, mediaMime: media.mime,
-    author: author
-  };
-
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
+    // clientMsgId 중복 방지 — 같은 칸에서 같은 clientMsgId 가 이미 저장됐으면 새로 만들지 않고 그 메시지를 돌려준다.
+    if (clientMsgId) {
+      var existingRows = readBoardRows_(ss);
+      for (var i = 0; i < existingRows.length; i++) {
+        if (existingRows[i].col === col && existingRows[i].clientMsgId === clientMsgId) {
+          return { ok: true, col: col, deduped: true, message: boardMsgOut_(existingRows[i]) };
+        }
+      }
+    }
+
+    var media = { id: '', mime: '', name: '', size: 0 };
+    if (dataUrl) {
+      if (image && !fileData) media = saveBoardImage_(ss, image);
+      else media = saveBoardAttachment_(ss, dataUrl, fileName);
+    }
+
+    var msg = {
+      id: 'b-' + Utilities.getUuid().slice(0, 8),
+      col: col, kind: kind, text: text, ts: now, auto: auto, pinned: false,
+      replyTo: String(p.replyTo || '').trim(), mediaId: media.id, mediaMime: media.mime,
+      author: author, clientMsgId: clientMsgId,
+      mediaName: media.name || '', mediaSize: media.size || 0,
+      handoffFrom: handoffFrom, handoffType: handoffType, handoffRef: handoffRef
+    };
+
     ensureBoardSheet_(ss).appendRow([
       msg.id, msg.col, msg.kind, msg.text, msg.ts, msg.auto ? 1 : 0, 0,
-      msg.replyTo, msg.mediaId, msg.mediaMime, msg.author, now
+      msg.replyTo, msg.mediaId, msg.mediaMime, msg.author, now,
+      msg.clientMsgId, msg.mediaName, msg.mediaSize, msg.handoffFrom, msg.handoffType, msg.handoffRef
     ]);
     bumpBoardRev_(props);
+    return { ok: true, col: col, message: boardMsgOut_(msg) };
   } finally {
     lock.releaseLock();
   }
-
-  return { ok: true, col: col, message: boardMsgOut_(msg) };
 }
 
 function handleBoardReply_(p) {
@@ -1085,6 +1182,50 @@ function handleBoardClear_(p) {
   return { ok: true, col: col, clearedAt: clearedAt };
 }
 
+function handleBoardDelete_(p) {
+  var actor = boardActor_(p);
+  if (actor.role !== 'master') throw new Error('메시지 삭제는 마스터 키로만 할 수 있습니다.');
+  var id = String(p.id || '').trim();
+  if (!id) throw new Error('id 가 필요합니다.');
+  var ss = actor.ss, props = actor.props;
+  var sh = ensureBoardSheet_(ss);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var last = sh.getLastRow();
+    if (last < 2) throw new Error('메시지를 찾지 못했습니다: ' + id);
+    var vals = sh.getRange(2, 1, last - 1, BOARD_HEADERS.length).getValues();
+    var rowNo = -1, mediaId = '';
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][0]) === id) {
+        rowNo = i + 2;
+        mediaId = String(vals[i][8] || '');
+        break;
+      }
+    }
+    if (rowNo < 0) throw new Error('메시지를 찾지 못했습니다: ' + id);
+    sh.deleteRow(rowNo);
+    if (mediaId) {
+      try {
+        var img = ss.getSheetByName(BOARD_IMG_SHEET);
+        if (img) {
+          var ilast = img.getLastRow();
+          if (ilast >= 2) {
+            var mids = img.getRange(2, 1, ilast - 1, 1).getValues();
+            for (var r = mids.length - 1; r >= 0; r--) {
+              if (String(mids[r][0]) === mediaId) img.deleteRow(r + 2);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+    bumpBoardRev_(props);
+  } finally {
+    lock.releaseLock();
+  }
+  return { ok: true, id: id, deleted: true };
+}
+
 function handleBoardStatus_(p) {
   var actor = boardActor_(p);
   var col = String(p.col || actor.col || '').toLowerCase();
@@ -1096,26 +1237,38 @@ function handleBoardStatus_(p) {
   var now = Date.now();
   st.status = status;
   st.updatedAt = now;
-  if (String(p.touch || '') !== '0') st.lastCheck = now;
+  if (String(p.touch || '') !== '0') { st.lastCheck = now; st.lastSeenAt = now; }
   actor.props.setProperty(boardStatusProp_(col), JSON.stringify(st));
   bumpBoardRev_(actor.props);
-  return { ok: true, col: col, status: st.status, lastCheck: st.lastCheck };
+  return { ok: true, col: col, status: st.status, lastCheck: st.lastCheck, lastSeenAt: st.lastSeenAt || st.lastCheck };
 }
 
 function saveBoardImage_(ss, dataUrl) {
+  return saveBoardAttachment_(ss, dataUrl, '', true);
+}
+
+/** 이미지·파일 첨부를 BoardImg 시트에 청크로 저장합니다. (Drive 권한 불필요) */
+function saveBoardAttachment_(ss, dataUrl, name, imageOnly) {
   var m = /^data:([a-zA-Z0-9.+\/-]+);base64,([\s\S]+)$/.exec(String(dataUrl));
-  if (!m) throw new Error('이미지 data URL 형식이 올바르지 않습니다.');
+  if (!m) throw new Error('첨부 data URL 형식이 올바르지 않습니다.');
   var mime = m[1].toLowerCase();
-  if (mime.indexOf('image/') !== 0) throw new Error('이미지만 첨부할 수 있습니다.');
+  var isImg = mime.indexOf('image/') === 0 && mime !== 'image/svg+xml';
+  if (imageOnly) {
+    if (!isImg) throw new Error('이미지만 첨부할 수 있습니다.');
+  } else if (!isImg && BOARD_FILE_MIMES.indexOf(mime) < 0) {
+    throw new Error('지원하지 않는 첨부 형식입니다: ' + mime);
+  }
   var b64 = m[2].replace(/\s+/g, '');
-  if (b64.length > 3000000) throw new Error('이미지가 너무 큽니다. (최대 약 2.2MB)');
+  if (b64.length > BOARD_IMG_MAX_B64) throw new Error('첨부가 너무 큽니다. (최대 약 2.2MB)');
+  var cleanName = String(name || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 120);
+  if (!cleanName) cleanName = isImg ? 'image' : 'file';
   var sheet = ensureBoardImgSheet_(ss);
-  var mediaId = 'img-' + Utilities.getUuid().slice(0, 12);
+  var mediaId = (isImg ? 'img-' : 'file-') + Utilities.getUuid().slice(0, 12);
   var chunks = [];
   for (var i = 0; i < b64.length; i += BOARD_IMG_CHUNK) {
     chunks.push(b64.slice(i, i + BOARD_IMG_CHUNK));
   }
-  var rows = chunks.map(function (c, idx) { return [mediaId, idx, mime, c]; });
+  var rows = chunks.map(function (c, idx) { return [mediaId, idx, mime, c, cleanName]; });
   var lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
@@ -1124,7 +1277,7 @@ function saveBoardImage_(ss, dataUrl) {
   } finally {
     lock.releaseLock();
   }
-  return { id: mediaId, mime: mime };
+  return { id: mediaId, mime: mime, name: cleanName, size: Math.round(b64.length * 0.75) };
 }
 
 function handleBoardImg_(p) {
@@ -1144,17 +1297,19 @@ function handleBoardImg_(p) {
   var mime = '';
   var firstRow = rows[0], lastRow = rows[rows.length - 1];
   var block = sheet.getRange(firstRow, 1, lastRow - firstRow + 1, BOARD_IMG_HEADERS.length).getValues();
+  var fname = '';
   for (var j = 0; j < block.length; j++) {
     var row = block[j];
     if (String(row[0]) !== id) continue;
     parts.push({ seq: Number(row[1]) || 0, mime: String(row[2] || ''), data: String(row[3] || '') });
     if (!mime && row[2]) mime = String(row[2]);
+    if (!fname && row[4]) fname = String(row[4]);
   }
   parts.sort(function (a, b) { return a.seq - b.seq; });
   var out = '';
   for (var k = 0; k < parts.length; k++) out += parts[k].data;
-  if (!out) throw new Error('이미지 데이터가 비어 있습니다.');
-  return { ok: true, id: id, mime: mime || 'image/jpeg', data: out };
+  if (!out) throw new Error('첨부 데이터가 비어 있습니다.');
+  return { ok: true, id: id, mime: mime || 'image/jpeg', name: fname || '', size: Math.round(out.length * 0.75), data: out };
 }
 
 function handleAgentGuide_(p) {
@@ -1167,7 +1322,7 @@ function handleAgentGuide_(p) {
   var name = BOARD_COL_NAMES[col];
   var guide = {
     title: 'AI 중계 보드 · 에이전트 연결 가이드',
-    version: '1.1',
+    version: '1.2',
     column: { id: col, name: name },
     boardUrl: boardUrl,
     apiBase: base,
@@ -1183,9 +1338,9 @@ function handleAgentGuide_(p) {
     endpoints: [
       { name: 'board_pending', method: 'POST', body: { action: 'board_pending', col: col, key: '<YOUR_AGENT_KEY>' }, desc: '내 칸의 미응답 질문 확인. 호출할 때마다 "마지막 확인 시각"과 상태("감시 중")가 자동 기록된다. pending: "Y"|"N", count, items[{id,text,ts,author}] 반환.' },
       { name: 'board_state', method: 'POST', body: { action: 'board_state', key: '<YOUR_AGENT_KEY>' }, desc: '세 칸 전체 대화·상태·pending 스냅샷.' },
-      { name: 'board_reply', method: 'POST', body: { action: 'board_reply', col: col, key: '<YOUR_AGENT_KEY>', text: '답변 내용', replyTo: '질문 메시지 id', auto: true }, desc: '내 칸에 AI 답 등록. auto 기본 true → 보드에 "자동" 배지. text 는 최대 30,000자.' },
+      { name: 'board_reply', method: 'POST', body: { action: 'board_reply', col: col, key: '<YOUR_AGENT_KEY>', text: '답변 내용', replyTo: '질문 메시지 id', auto: true }, desc: '내 칸에 AI 답 등록. auto 기본 true → 보드에 "자동" 배지. text 는 최대 30,000자. 선택: image(이미지 dataURL) 또는 attachment(dataURL)+fileName 으로 파일 첨부, clientMsgId 로 중복 방지.' },
       { name: 'board_status', method: 'POST', body: { action: 'board_status', col: col, key: '<YOUR_AGENT_KEY>', status: '답변 작성 중' }, desc: '상태 변경: "감시 중" | "답변 작성 중" | "대기". 보드 헤더에 표시된다.' },
-      { name: 'board_img', method: 'POST', body: { action: 'board_img', key: '<YOUR_AGENT_KEY>', id: '<mediaId>' }, desc: '첨부 이미지 조회(JSON {mime, data:base64}).' }
+      { name: 'board_img', method: 'POST', body: { action: 'board_img', key: '<YOUR_AGENT_KEY>', id: '<mediaId>' }, desc: '첨부 이미지·파일 조회(JSON {mime, name, data:base64}).' }
     ],
     workflow: [
       '15분마다 POST board_pending (본문 JSON: action=board_pending, col=' + col + ', key=<키>) 을 호출한다. 주소에는 키를 넣지 않는다.',

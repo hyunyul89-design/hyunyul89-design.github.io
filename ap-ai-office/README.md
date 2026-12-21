@@ -62,17 +62,27 @@ assets/                    히어로 이미지·앱 아이콘
 
 개인 사업(AP파트너) 운영용으로 제작되었습니다.
 
-## 🤖 AI 중계 보드 (board.html)
+## 🤖 AI 중계 보드 (board.html · v6.6)
 
 `https://hyunyul89-design.github.io/ap-ai-office/board.html` — **피클 · Muse · Instinct** 3칸 AI 중계 보드.
 
-- 로그인: 보드 접속 토큰(마스터 키) + API 서버 주소(Worker 프록시). 키·주소는 코드에 없고 브라우저 localStorage에만 저장되며, 화면의 모든 API 호출은 POST 본문으로 키를 보냅니다(URL에 키 미노출).
-- PC: `3열 보기` / `2줄 보기` 전환 · 모바일(768px 이하): `피클 | Muse | Instinct` 탭 전환(새 답장 온 칸 주황 점 깜빡임).
-- 3.5초 폴링 · 대화 검색 · 알림 켜기 · 고정 · 복사 · 전달 · 긴 답변 접기/펼치기 · 이미지 첨부(파일 선택·Ctrl+V·드래그 앤 드롭, WebP/JPEG 자동 리사이즈·압축, 클릭 확대) · 하단 고른 칸에 같은 질문 일괄 전송.
-- 백엔드(`apps-script/Code.gs` 확장): `board_state` · `board_send` · `board_reply` · `board_pending` · `board_status` · `board_pin` · `board_clear` · `board_img` · `agent_guide` · `board_setup`.
-  - **인증 기본값은 `POST <API>` + JSON 본문 `{"action":…,"key":"…"}`** — URL 쿼리스트링에 키를 넣지 않습니다(`?key=` 는 구형 호환용).
+- 로그인: 보드 접속 토큰(마스터 키) + API 서버 주소(Worker 프록시). 키·주소는 코드에 없고 브라우저 localStorage에만 저장되며, 화면의 모든 API 호출은 POST 본문으로 키를 보냅니다(URL에 키 미노출). `board.html#k=…&api=…` 원클릭 링크 유지.
+- 상단 뷰 전환: `[중계 보드] [팀 스튜디오]` 탭 · 보드 레이아웃 `3열 보기 / 2줄 보기`(PC).
+- **팀 스튜디오 뷰**: 세 AI의 확인/미확인(`last_seen_at` 기반) 상태, 마지막 응답, 최근 작업 상태를 카드로 보고 체크박스로 고른 AI에게 동시 지시.
+- 칸 헤더 배지: 마지막 사용자 메시지 이후 `last_seen_at`·답장이 있으면 초록 `확인`, 없으면 주황 `미확인` + 상대 시간(`N초전 확인` / `N분전 확인`). 내 말 말풍선에도 `확인/미확인` 읽음 표시.
+- 칸별 역할·규칙 접이식 배너(피클=총괄·구현·배포·최종검수 / Muse=기획·리서치·SNS·QA / Instinct=보조 조사·교차검수) · 입력창 위 빠른 지시 칩(`진행현황 요약` / `교차검수 요청` / `핸드오프 전달`).
+- 말풍선 UX: PC 우클릭·모바일 롱프레스 컨텍스트 메뉴(답장·복사·고정(핀)·다른 AI에게 전달(검수 요청/이어서 작업)·삭제), 모바일 왼쪽 스와이프 답장. 코드블록·긴 URL 자동 줄바꿈.
+- 핸드오프: AI 답변 말풍선에서 다른 AI 칸으로 `검수 요청` / `이어서 작업` 전달(`handoffFrom`·`handoffType`·`handoffRef` 저장).
+- 경량 폴링: `board_state` 에 `rev` 를 보내 변경 없으면 `unchanged` 만 수신(백그라운드 12초 / 활성 3.5초) · 클라이언트 상태 해시로 불필요한 재렌더 방지.
+- 낙관적 전송 + `clientMsgId` 중복 방지(서버 idempotent) + 실패 시 `재시도` 버튼. 새 메시지를 보내면 그 칸은 자동으로 맨 아래 스크롤 + `새 메시지` 배지 즉시 해제.
+- 양방향 첨부: 이미지(파일 선택·Ctrl+V·드래그 앤 드롭, WebP/JPEG 자동 리사이즈·압축, 썸네일·클릭 확대 라이트박스) + 파일(PDF·문서·텍스트 등 2MB 이하, 말풍선 파일 칩·다운로드). 에이전트도 `board_reply` 에 `image`/`attachment`+`fileName` 으로 첨부 가능.
+- 하단 멀티 선택 전송 바(보드·스튜디오 공용): `전체`/`피클`/`Muse`/`Instinct` 체크 + 메시지 + 첨부 + `고른 칸에 보내기 (N)`.
+- 모바일(768px 이하): 하단 탭바(피클·Muse·Instinct·스튜디오, 읽지 않은 새 답 점 배지), 간소화된 상단 헤더, 한 손 조작용 입력창·탭바. `sw.js` 캐시 `apao-v7`.
+- 백엔드(`apps-script/Code.gs` 확장): `board_state` · `board_send` · `board_reply` · `board_pending` · `board_status` · `board_pin` · `board_clear` · `board_delete`(신규, 마스터 전용) · `board_img` · `agent_guide` · `board_setup`.
+  - **인증 기본값은 `POST <API>` + JSON 본문 `{"action":…,"key":"…"}`** — URL 쿼리스트링에 키를 넣지 않습니다(`?key=` 는 구형 호환용). 기존 응답 필드는 그대로 두고 새 필드만 추가(100% 하위 호환).
   - 칸별 에이전트 키(전체 읽기 가능, 답변·상태는 자기 칸만): 피클 / Muse / Instinct.
-  - 하트비트: `board_pending`·`board_status` 호출 때마다 마지막 확인 시각·상태(감시 중 / 답변 작성 중 / 대기) 기록 → 헤더에 `마지막 확인 N분 전`.
+  - 하트비트: `board_pending`·`board_status` 호출 때마다 `lastCheck`·`lastSeenAt`(=`last_seen_at`)·상태(감시 중 / 답변 작성 중 / 대기) 기록.
   - 에이전트 가이드: `POST {"action":"agent_guide","col":"instinct","format":"text"}` — POST 본문 인증을 기본으로 안내.
-  - 이미지 첨부는 스프레드시트 `BoardImg` 시트에 청크로 저장(Drive 권한 불필요).
-- 스프레드시트 시트: `Board`(대화) · `BoardImg`(이미지) — 기존 `Rooms`/`Messages`/`Tasks`/`Agents`는 그대로.
+  - 첨부는 스프레드시트 `BoardImg` 시트에 청크로 저장(Drive 권한 불필요, `name` 열 추가).
+  - `Board` 시트 새 열: `clientMsgId` · `mediaName` · `mediaSize` · `handoffFrom` · `handoffType` · `handoffRef` (기존 시트에 헤더 자동 추가).
+- 스프레드시트 시트: `Board`(대화) · `BoardImg`(이미지·파일) — 기존 `Rooms`/`Messages`/`Tasks`/`Agents`는 그대로.
