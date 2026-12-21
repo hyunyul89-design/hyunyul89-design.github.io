@@ -103,6 +103,7 @@
   var agoTimer = null;
   var confirmFn = null;
   var lastTabsMode = null;
+  var ctxOpenTs = 0;
 
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -1387,6 +1388,7 @@
     pop.innerHTML = html;
     pop.dataset.srcCol = col; pop.dataset.srcId = id;
     pop.hidden = false;
+    ctxOpenTs = Date.now();
     var r = anchor.getBoundingClientRect();
     var pw = pop.offsetWidth, ph = pop.offsetHeight;
     var left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - pw - 8));
@@ -1424,6 +1426,7 @@
     menu.innerHTML = html;
     menu.dataset.col = col; menu.dataset.id = id;
     menu.hidden = false;
+    ctxOpenTs = Date.now();
     var mw = menu.offsetWidth, mh = menu.offsetHeight;
     var left = Math.min(Math.max(8, x), Math.max(8, window.innerWidth - mw - 8));
     var top = Math.min(Math.max(8, y), Math.max(8, window.innerHeight - mh - 8));
@@ -1925,7 +1928,10 @@
       if (e.target.closest && e.target.closest('#ctxMenu, #handoffPop')) return;
       closeCtx(); closeHandoffPop();
     }, true);
-    document.addEventListener('scroll', function () { closeCtx(); closeHandoffPop(); }, true);
+    document.addEventListener('scroll', function () {
+      if (Date.now() - ctxOpenTs < 700) return; // 메뉴를 연 직후의 자동 스크롤(부드러운 스크롤)로 닫히지 않게
+      closeCtx(); closeHandoffPop();
+    }, true);
 
     // 확인 모달
     byId('confirmCancel').addEventListener('click', closeConfirm);
