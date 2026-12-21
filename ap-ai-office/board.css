@@ -199,7 +199,7 @@ body[data-view="studio"] .board { display: none !important; }
 }
 .scard-rows { display: flex; flex-direction: column; gap: 8px; background: var(--acc-soft); border-radius: 16px; padding: 10px 11px; box-shadow: inset 0 2px 5px rgba(84, 105, 170, .12); }
 .srow { display: flex; gap: 8px; font-size: 12px; line-height: 1.45; min-width: 0; }
-.srow-k { flex: 0 0 62px; font-weight: 800; color: #7b89a8; }
+.srow-k { flex: 0 0 70px; font-weight: 800; color: #7b89a8; white-space: nowrap; }
 .srow-v { flex: 1 1 auto; min-width: 0; color: #33415f; overflow-wrap: anywhere; }
 .srow-v b { color: var(--ink); }
 .srow-v .pill {
