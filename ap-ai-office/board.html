@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="assets/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI 중계 보드">
-<link rel="stylesheet" href="board.css?v=8">
+<link rel="stylesheet" href="board.css?v=13">
 </head>
 <body data-view="cols">
 
@@ -74,14 +74,43 @@
 <section id="studio" class="studio" aria-label="팀 스튜디오">
   <div class="studio-head">
     <div class="studio-intro">
-      <h2>팀 스튜디오</h2>
-      <p>세 AI의 확인 상태와 최근 작업을 한눈에 보고, 고른 AI에게 한 번에 지시하세요.</p>
+      <h2>팀 스튜디오 <span class="studio-sub">· 한 명을 시키면 나머지 자동</span></h2>
+      <p>한 줄 지시를 내리면 코디네이터가 파트를 나누고, 각 AI가 선점(claim)해 진행해요. 막힌 파트는 바로 재배정하세요.</p>
     </div>
     <div class="studio-tools">
+      <button id="btnTaskManage" class="ghost-btn studio-manage" type="button" aria-label="작업 목록 정리">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="M6 7l1 12h10l1-12"/></svg>
+        <span>작업 정리</span>
+      </button>
       <span class="studio-selcount" id="studioSelCount">0곳 선택됨</span>
     </div>
   </div>
+  <div id="studioZones" class="studio-zones" role="tablist" aria-label="팀 스테이지 01~03"></div>
   <div id="studioCards" class="studio-cards"></div>
+  <div id="studioProgressLine" class="studio-progress-line" aria-live="polite"></div>
+  <section id="studioDispatch" class="dispatch-card" aria-label="한 줄 지시 · 자동 분담">
+    <div class="dispatch-head">
+      <div class="dispatch-title">
+        <b>한 줄 지시</b>
+        <span id="dispatchState" class="dispatch-state">자동 분담 · 분담 대기 중</span>
+      </div>
+      <div class="dispatch-coord" role="group" aria-label="코디네이터 선택">
+        <span class="dispatch-k">코디네이터</span>
+        <label class="coord-opt"><input type="radio" name="coord" value="muse" checked> <span>Muse</span></label>
+        <label class="coord-opt"><input type="radio" name="coord" value="pickle"> <span>피클</span></label>
+      </div>
+    </div>
+    <div class="dispatch-row">
+      <input id="dispatchInput" type="text" placeholder="예) 이번 주 매물 카드 문구 검수하고 배포까지" aria-label="한 줄 지시" autocomplete="off" maxlength="160">
+      <button id="btnDispatch" class="primary" type="button">자동 분담</button>
+    </div>
+    <div class="dispatch-progress">
+      <div class="dp-label"><span id="dispatchProgressText">완료 0 / 0</span><b id="dispatchProgressPct">0%</b></div>
+      <div class="progress-bar"><i id="dispatchProgressBar" style="width:0%"></i></div>
+      <div id="dispatchAgentChips" class="dispatch-agent-chips"></div>
+    </div>
+  </section>
+  <div id="studioTasks" class="studio-tasks" aria-live="polite"></div>
 </section>
 
 <!-- ================= 보드 (3칸) ================= -->
@@ -302,7 +331,19 @@
 <!-- ================= 컨텍스트 메뉴 / 핸드오프 / 라이트박스 / 확인 모달 / 토스트 ================= -->
 <div id="ctxMenu" class="ctx-menu" hidden role="menu" aria-label="메시지 메뉴"></div>
 
-<div id="handoffPop" class="handoff-pop" hidden role="menu" aria-label="다른 AI에게 전달"></div>
+<div id="handoffPop" class="handoff-pop" hidden role="dialog" aria-label="다른 칸 전달"></div>
+
+<div id="attachPop" class="attach-pop" hidden role="menu" aria-label="첨부 선택">
+  <div class="attach-pop-title">첨부</div>
+  <button class="attach-opt" type="button" data-att="gallery">
+    <span class="attach-opt-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/></svg></span>
+    <span class="attach-opt-txt"><b>갤러리</b><small>사진 · 동영상</small></span>
+  </button>
+  <button class="attach-opt" type="button" data-att="file">
+    <span class="attach-opt-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg></span>
+    <span class="attach-opt-txt"><b>파일</b><small>문서 · 카메라</small></span>
+  </button>
+</div>
 
 <div id="lightbox" class="lightbox" hidden role="dialog" aria-label="첨부 확대">
   <button id="lightboxClose" class="lightbox-close" type="button" aria-label="닫기">✕</button>
@@ -321,8 +362,21 @@
   </div>
 </div>
 
+<div id="taskModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+  <div class="modal-card task-modal-card">
+    <h3 id="taskModalTitle">작업 목록 정리</h3>
+    <p class="task-modal-sub">오래된 작업 문구와 분담 작업을 비웁니다. 진행 중인 작업은 ‘전체 비우기’로만 지워집니다.</p>
+    <div id="taskModalList" class="task-modal-list"></div>
+    <div class="task-modal-actions">
+      <button id="taskClearDone" class="ghost-btn" type="button">완료된 작업 비우기</button>
+      <button id="taskClearAll" class="danger-btn" type="button">전체 비우기</button>
+      <button id="taskModalClose" class="ghost-btn" type="button">닫기</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast" role="status" hidden></div>
 
-<script src="board.js?v=8"></script>
+<script src="board.js?v=13"></script>
 </body>
 </html>

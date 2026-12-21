@@ -1,5 +1,5 @@
 /* =============================================================================
-   AI 중계 보드 · board.js  (v6.6 · 피클 · Muse · Instinct)
+   AI 중계 보드 · board.js  (v6.13 · 3D 팀 스튜디오 · 자동 분담 · 피클 · Muse · Instinct)
    - 백엔드: Apps Script(ap-ai-office) + Cloudflare Worker 프록시
    - 비밀값(키·서버 주소)은 코드에 없습니다. 로그인 창 또는 URL 해시(#k=…&api=…)로만 들어옵니다.
    - 모든 API 요청은 POST JSON 본문 인증(URL에 키 미노출).
@@ -15,6 +15,15 @@
   var COL_BY_ID = {};
   COLS.forEach(function (c) { COL_BY_ID[c.id] = c; });
   var COL_NAME = { pickle: '피클', muse: 'Muse', instinct: 'Instinct' };
+
+  // 팀 스튜디오 01~03 스테이지 (순서 고정: 01 Muse · 02 피클 · 03 Instinct)
+  var STUDIO_ORDER = ['muse', 'pickle', 'instinct'];
+  var AGENT_STUDIO = {
+    muse:     { num: '01', role: '팀 주력 · 분담',       img: 'assets/clay-muse.webp?v=13' },
+    pickle:   { num: '02', role: '총괄 · 구현 · 배포',   img: 'assets/clay-pickle.webp?v=13' },
+    instinct: { num: '03', role: '리서치 · 검수',       img: 'assets/clay-instinct.webp?v=13' }
+  };
+  var PART_STATUS_LABEL = { open: '분담 대기', claimed: '선점됨', in_progress: '진행 중', done: '완료', blocked: '막힘' };
 
   var LS_KEY    = 'apab_key';
   var LS_API    = 'apab_api';
@@ -49,7 +58,7 @@
     return o;
   }
   function emptyCol() {
-    return { messages: [], clearedAt: 0, pending: false, pendingCount: 0, lastCheck: 0, lastSeenAt: 0, status: '', lastReplyAt: 0 };
+    return { messages: [], clearedAt: 0, pending: false, pendingCount: 0, lastCheck: 0, lastSeenAt: 0, status: '', workLine: '', lastReplyAt: 0 };
   }
   function emptyDrafts() {
     var o = {};
@@ -92,11 +101,14 @@
     forceScroll: emptyFlags(false),
     selected: emptyFlags(false),
     bulkAttach: null,
+    tasks: [],
+    coordinator: 'muse',
     rev: 0,
     stateHash: '',
     roleOpen: {}
   };
   var pollTimer = null;
+  var attachTarget = null;
   var inFlight = false;
   var blinkTimer = null;
   var toastTimer = null;
@@ -268,10 +280,12 @@
     stopPolling();
     stopAgoTimer();
     stopBlink();
-    closeCtx(); closeHandoffPop(); closeConfirm(); closeLightbox();
+    closeCtx(); closeHandoffPop(); closeAttachPop(); closeConfirm(); closeLightbox();
+    var tm = byId('taskModal'); if (tm) tm.hidden = true;
     S.loaded = false;
     S.columns = emptyCols();
     S.outbox = emptyOutbox();
+    S.tasks = [];
     S.unread = emptyFlags(false);
     S.newBadge = emptyFlags(false);
     S.lastAiTs = {};
@@ -314,9 +328,11 @@
         lastCheck: Number(sc.lastCheck) || 0,
         lastSeenAt: Number(sc.lastSeenAt) || Number(sc.lastCheck) || 0,
         status: String(sc.status || ''),
+        workLine: (String(sc.status || '') === '대기') ? '' : String(sc.workLine || ''),
         lastReplyAt: Number(sc.lastReplyAt) || 0
       };
     });
+    S.tasks = Array.isArray(data && data.tasks) ? data.tasks : [];
   }
 
   function hashState(data) {
@@ -324,10 +340,13 @@
     var out = [];
     COLS.forEach(function (c) {
       var x = srv[c.id] || {};
-      out.push([x.clearedAt || 0, x.pending || 'N', x.pendingCount || 0, x.lastCheck || 0, x.lastSeenAt || 0, x.status || '', x.lastReplyAt || 0].join(','));
+      out.push([x.clearedAt || 0, x.pending || 'N', x.pendingCount || 0, x.lastCheck || 0, x.lastSeenAt || 0, x.status || '', x.workLine || '', x.lastReplyAt || 0].join(','));
       (x.messages || []).forEach(function (m) {
         out.push(m.id + ':' + m.ts + ':' + (m.pinned ? 1 : 0) + ':' + (m.text || '').length + ':' + (m.handoffType || '') + ':' + (m.clientMsgId || ''));
       });
+    });
+    (data && data.tasks || []).forEach(function (t) {
+      out.push('T:' + t.id + ':' + t.status + ':' + t.updatedAt + ':' + (t.parts || []).map(function (p) { return p.agent + p.status + p.updatedAt; }).join('.'));
     });
     return out.join('|');
   }
@@ -566,6 +585,8 @@
     });
     updateDots();
     renderStudio(force);
+    var tmod = byId('taskModal');
+    if (tmod && !tmod.hidden) renderTaskModal();
   }
 
   /* 텍스트 렌더: 코드블록·인라인코드·URL 링크·검색어 강조 (모두 안전 이스케이프, 자동 줄바꿈 CSS) */
@@ -654,16 +675,20 @@
     var isLong = text.length > CLAMP_CHARS || lines > CLAMP_LINES;
     var expanded = !!S.expanded[m.id];
     var isMe = m.kind === 'me';
+    var isHandoff = !!(m.handoffFrom || m.handoffType);
+    var isOwnAi = !isMe && !isHandoff;   // 이 칸 AI 본인의 답만 왼쪽
+    var isRight = !isOwnAi;              // 사용자 메시지·다른 칸 전달 말풍선은 모두 오른쪽
     var c = COL_BY_ID[col];
     var local = m.localState || '';
-    var cls = 'msg ' + (isMe ? 'me' : 'ai') + (m.auto ? ' is-auto' : '') + (local ? ' is-' + local : '');
+    var cls = 'msg ' + (isRight ? 'right' : 'left') + ' ' + (isMe ? 'me' : 'ai') + (isHandoff ? ' handoff' : '') + (m.auto ? ' is-auto' : '') + (local ? ' is-' + local : '');
     var html = '';
     html += '<article class="' + cls + '" data-id="' + esc(m.id) + '" data-col="' + esc(col) + '" data-kind="' + esc(m.kind) + '">';
     html += '<div class="msg-row">';
-    if (!isMe) html += avatarHtml(col);
+    if (!isRight) html += avatarHtml(col);
     html += '<div class="msg-main">';
     html += '<div class="msg-head">';
-    html += '<span class="msg-who">' + (isMe ? '내 말' : esc(m.author || c.name)) + '</span>';
+    html += '<span class="msg-who">' + (isMe ? '김현율' : esc(m.author || c.name)) + '</span>';
+    if (isMe) html += '<span class="badge-subj">지시 주체</span>';
     if (m.auto) html += '<span class="badge-auto">자동</span>';
     html += '<time class="msg-time">' + esc(fmtTime(m.ts)) + '</time>';
     if (isMe && !local) html += '<span class="read-mark" data-ts="' + Number(m.ts || 0) + '"></span>';
@@ -672,10 +697,12 @@
     html += '</div>';
 
     html += '<div class="bubble">';
-    if (m.handoffType) {
-      var hl = m.handoffType === 'review' ? '검수 요청' : (m.handoffType === 'continue' ? '이어서 작업' : m.handoffType);
+    if (isHandoff) {
+      var hl = m.handoffType === 'review' ? '검수 요청' : (m.handoffType === 'continue' ? '이어서 작업' : (m.handoffType || '전달'));
       var fromName = COL_NAME[m.handoffFrom] || '';
-      html += '<div class="handoff-eyebrow">' + esc(hl) + (fromName ? ' · ' + esc(fromName) + ' 답변' : '') + '</div>';
+      html += '<div class="handoff-eyebrow"><span class="ho-subj">지시 주체 · 김현율</span>' +
+        (fromName ? '<span class="ho-arrow">' + esc(fromName) + ' → ' + esc(c.name) + '</span>' : '') +
+        '<span class="ho-kind">' + esc(hl) + '</span></div>';
     }
     var qt = quoteInfo(m, col);
     if (qt) {
@@ -718,7 +745,7 @@
       html += '<div class="msg-quick">';
       html += '<button type="button" data-act="reply">답장</button>';
       html += '<button type="button" data-act="copy">복사</button>';
-      if (!isMe) html += '<button type="button" data-act="handoff">전달</button>';
+      if (isOwnAi) html += '<button type="button" data-act="handoff">전달</button>';
       html += '<button type="button" data-act="pin"' + (m.pinned ? ' class="on"' : '') + '>' + (m.pinned ? '고정 해제' : '고정') + '</button>';
       html += '</div>';
     }
@@ -900,17 +927,263 @@
     b.title = S.notifyOn ? '새 답 알림 켜짐 (끄려면 누르기)' : '새 답 알림 켜기';
   }
 
-  /* ---------------------------------------------------------------- 렌더링: 팀 스튜디오 */
+  /* ---------------------------------------------------------------- 렌더링: 팀 스튜디오 (3D 스테이지 · 자동 분담) */
   function studioSig() {
     var s = COLS.map(function (c) {
       var x = S.columns[c.id];
-      var lastAi = 0, lastLen = 0;
+      var lastAi = 0, lastLen = 0, ho = '';
       (x.messages || []).forEach(function (m) {
         if (m.kind === 'ai' && Number(m.ts) >= lastAi) { lastAi = Number(m.ts); lastLen = (m.text || '').length; }
+        if (m.handoffFrom) ho += m.id + ':' + m.handoffFrom + ':' + (m.handoffType || '') + ';';
       });
-      return [x.lastSeenAt, x.lastCheck, x.status, x.pendingCount, (x.messages || []).length, lastAi, lastLen, S.unread[c.id] ? 1 : 0, S.selected[c.id] ? 1 : 0].join(',');
+      return [x.lastSeenAt, x.lastCheck, x.status, x.workLine || '', x.pendingCount, (x.messages || []).length, lastAi, lastLen, S.unread[c.id] ? 1 : 0, S.selected[c.id] ? 1 : 0, ho].join(',');
     });
-    return s.join('|');
+    var t = (S.tasks || []).map(function (x) {
+      return [x.id, x.status, x.updatedAt, x.reassignCount || 0, (x.parts || []).map(function (p) { return p.agent + ':' + p.status + ':' + p.updatedAt; }).join('.')].join(',');
+    }).join('|');
+    return s.join('||') + '##' + t;
+  }
+
+  function activeTasks() {
+    return (S.tasks || []).filter(function (t) { return t.status !== 'done'; });
+  }
+  function focusTasks() {
+    var a = activeTasks();
+    if (a.length) return a;
+    var all = S.tasks || [];
+    return all.length ? [all[all.length - 1]] : [];
+  }
+  function agentParts(col) {
+    var out = [];
+    focusTasks().forEach(function (t) {
+      (t.parts || []).forEach(function (p) { if (p.agent === col) out.push({ task: t, part: p }); });
+    });
+    return out;
+  }
+  function agentProgress(col) {
+    var ps = agentParts(col);
+    if (!ps.length) return { done: 0, total: 0, pct: 0 };
+    var done = ps.filter(function (x) { return x.part.status === 'done'; }).length;
+    return { done: done, total: ps.length, pct: Math.round(done / ps.length * 100) };
+  }
+  function agentIsWorking(col) {
+    var x = S.columns[col];
+    if (/작성|작업|진행|분석/.test(String(x.status || ''))) return true;
+    var ps = agentParts(col);
+    return ps.some(function (x) { return x.part.status === 'claimed' || x.part.status === 'in_progress'; });
+  }
+  function agentPartState(col) {
+    var ps = agentParts(col).map(function (x) { return x.part; });
+    if (!ps.length) return 'idle';
+    if (ps.some(function (p) { return p.status === 'blocked'; })) return 'blocked';
+    if (ps.some(function (p) { return p.status === 'claimed' || p.status === 'in_progress'; })) return 'working';
+    if (ps.every(function (p) { return p.status === 'done'; })) return 'done';
+    return 'idle';
+  }
+  function overallProgress() {
+    var ts = focusTasks(), total = 0, done = 0;
+    ts.forEach(function (t) {
+      total += (t.counts && typeof t.counts.total === 'number') ? t.counts.total : (t.parts || []).length;
+      done += (t.counts && typeof t.counts.done === 'number') ? t.counts.done : (t.parts || []).filter(function (p) { return p.status === 'done'; }).length;
+    });
+    return { done: done, total: total, pct: total ? Math.round(done / total * 100) : 0 };
+  }
+  function checkTimeText(ts) {
+    if (!ts) return '확인 기록 없음';
+    var diff = Date.now() - Number(ts);
+    if (diff < 0) diff = 0;
+    if (diff < 60000) return '방금 확인';
+    return agoText(ts);
+  }
+  function stripHandoffHead(text) {
+    var s = String(text || '');
+    s = s.replace(/^\[[^\]]+\][^\n]*\n?/, '');
+    s = s.replace(/^지시 주체\s*[:·][^\n]*\n?/m, '');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+  function recentDelivery(col) {
+    var best = null, bestTs = 0;
+    COLS.forEach(function (c) {
+      (S.columns[c.id].messages || []).forEach(function (m) {
+        if (m.handoffFrom === col && Number(m.ts) >= bestTs) { best = m; bestTs = Number(m.ts); }
+      });
+    });
+    if (best) {
+      var target = best.col || '';
+      return { arrow: '→ ' + (COL_NAME[target] || '') + ' 전달', text: shortText(stripHandoffHead(best.text), 20) };
+    }
+    var latestMe = null, lt = 0;
+    (S.columns[col].messages || []).forEach(function (m) {
+      if (m.kind === 'me' && !m.handoffFrom && Number(m.ts) >= lt) { latestMe = m; lt = Number(m.ts); }
+    });
+    if (latestMe) return { arrow: '지시', text: shortText(latestMe.text, 20) };
+    return null;
+  }
+  function currentWorkLine(col) {
+    var ts = activeTasks();
+    for (var i = ts.length - 1; i >= 0; i--) {
+      var parts = (ts[i].parts || []).filter(function (p) { return p.agent === col; });
+      var cur = parts.filter(function (p) { return p.status === 'blocked' || p.status === 'in_progress' || p.status === 'claimed'; })[0];
+      if (cur) return (cur.label || '') + (cur.note ? ' · ' + cur.note : '');
+      var open = parts.filter(function (p) { return p.status === 'open'; })[0];
+      if (open) return '분담 대기 · ' + (open.label || '');
+    }
+    var x = S.columns[col];
+    var st = String(x.status || '');
+    if (st && st !== '대기' && st !== '감시 중' && x.workLine) return x.workLine;
+    return '아직 분담된 작업이 없어요';
+  }
+  function taskStatusLabel(st) {
+    if (st === 'done') return '완료';
+    if (st === 'blocked') return '막힘 · 재배정 필요';
+    if (st === 'in_progress') return '작업 중';
+    return '자동 분담 · 분담 대기 중';
+  }
+
+  function renderStudioZones() {
+    var el = byId('studioZones');
+    if (!el) return;
+    var html = '';
+    STUDIO_ORDER.forEach(function (id) {
+      var c = COL_BY_ID[id];
+      var working = agentIsWorking(id);
+      html += '<button class="zone-chip' + (working ? ' working' : '') + '" type="button" data-zone="' + id + '" role="tab" aria-selected="false">' +
+        '<span class="zone-num">' + AGENT_STUDIO[id].num + '</span>' +
+        '<span class="zone-dot"></span>' +
+        '<span class="zone-name">' + esc(c.name) + '</span>' +
+        '<span class="zone-state">' + (working ? '작업 중' : '대기') + '</span>' +
+        '</button>';
+    });
+    el.innerHTML = html;
+  }
+
+  function renderStudioCards() {
+    var html = '';
+    STUDIO_ORDER.forEach(function (id) {
+      var c = COL_BY_ID[id];
+      var st = AGENT_STUDIO[id];
+      var x = S.columns[id];
+      var working = agentIsWorking(id);
+      var prog = agentProgress(id);
+      var deliv = recentDelivery(id);
+      var lastSeen = Number(x.lastSeenAt || x.lastCheck || 0);
+      var workLine = currentWorkLine(id);
+      html += '<article class="scard' + (working ? ' working' : '') + (S.selected[id] ? ' selected' : '') + '" data-col="' + id + '">';
+      html += '<div class="scard-tint">';
+      html += '<div class="scard-top">';
+      html += '<span class="scard-num">' + st.num + '</span>';
+      html += '<label class="scard-check"><input type="checkbox" class="studio-check" data-col="' + id + '"' + (S.selected[id] ? ' checked' : '') + ' aria-label="' + esc(c.name) + ' 선택"></label>';
+      html += '<span class="scard-state' + (working ? ' working' : '') + '"><i class="state-dot"></i>' + (working ? '작업 중' : '대기') + '</span>';
+      html += '</div>';
+      html += '<div class="scard-figure"><img src="' + st.img + '" alt="' + esc(c.name) + ' 3D 클레이 캐릭터" width="400" height="400" loading="lazy" draggable="false"></div>';
+      html += '<div class="scard-ident"><h3>' + esc(c.name) + (S.unread[id] ? ' <span class="scard-unread">새 답</span>' : '') + '</h3><span class="scard-role">' + esc(st.role) + '</span></div>';
+      html += '</div>';
+      html += '<div class="scard-meta">';
+      html += '<span class="scard-chip time">' + esc(checkTimeText(lastSeen)) + '</span>';
+      if (deliv) html += '<span class="scard-chip deliv">' + esc(deliv.arrow + ' · ' + deliv.text) + '</span>';
+      html += '</div>';
+      html += '<div class="scard-work' + (working ? '' : ' idle') + '"><span class="work-k">' + (working ? '작업' : '대기') + '</span><span class="work-t">' + esc(workLine) + '</span></div>';
+      html += '<div class="scard-prog"><div class="bar"><i style="width:' + prog.pct + '%"></i></div><b>' + prog.pct + '%</b></div>';
+      html += '<div class="scard-foot"><button class="ghost-btn" type="button" data-open-col="' + id + '">보드 열기</button>' +
+        '<button class="ghost-btn acc" type="button" data-send-col="' + id + '">지시하기</button></div>';
+      html += '</article>';
+    });
+    byId('studioCards').innerHTML = html;
+  }
+
+  function renderStudioProgressLine() {
+    var el = byId('studioProgressLine');
+    if (!el) return;
+    var op = overallProgress();
+    var ts = focusTasks();
+    var latest = ts.length ? ts[ts.length - 1] : null;
+    var note = latest ? ('최근 지시 · ' + latest.text) : '아직 지시가 없어요 — 한 줄 지시를 내려 보세요';
+    el.innerHTML = '<span class="pl-k">무대 진행</span>' +
+      '<span class="pl-stat">완료 <b>' + op.done + '</b> / ' + op.total + ' · <b>' + op.pct + '%</b></span>' +
+      '<div class="pl-bar"><i style="width:' + op.pct + '%"></i></div>' +
+      '<span class="pl-note">' + esc(note) + '</span>';
+  }
+
+  function renderStudioDispatch() {
+    var at = activeTasks();
+    var latest = at.length ? at[at.length - 1] : (S.tasks && S.tasks.length ? S.tasks[S.tasks.length - 1] : null);
+    var stEl = byId('dispatchState');
+    var st = latest ? latest.status : 'auto';
+    if (stEl) {
+      stEl.className = 'dispatch-state' + (st === 'in_progress' ? ' live' : (st === 'done' ? ' done' : (st === 'blocked' ? ' blocked' : '')));
+      stEl.textContent = latest ? (latest.statusLabel || taskStatusLabel(st)) : '자동 분담 · 분담 대기 중';
+    }
+    var op = overallProgress();
+    var ptx = byId('dispatchProgressText');
+    if (ptx) ptx.textContent = '완료 ' + op.done + ' / ' + op.total;
+    var ppct = byId('dispatchProgressPct');
+    if (ppct) ppct.textContent = op.pct + '%';
+    var pbar = byId('dispatchProgressBar');
+    if (pbar) pbar.style.width = op.pct + '%';
+    var chips = byId('dispatchAgentChips');
+    if (chips) {
+      var html = '';
+      STUDIO_ORDER.forEach(function (id) {
+        var ps = agentPartState(id);
+        var label = ps === 'working' ? '작업 중' : ps === 'done' ? '완료' : ps === 'blocked' ? '막힘' : '대기';
+        html += '<span class="agent-chip" data-col="' + id + '" data-state="' + ps + '"><i class="ac-dot"></i>' + AGENT_STUDIO[id].num + ' ' + esc(COL_NAME[id]) + ' · ' + label + '</span>';
+      });
+      chips.innerHTML = html;
+    }
+  }
+
+  function partButtons(t, p) {
+    if (t.status === 'done' && p.status === 'done') return '';
+    var base = ' data-task="' + esc(t.id) + '" data-part="' + esc(p.id) + '"';
+    var html = '';
+    if (p.status === 'open') {
+      html += '<button type="button" class="go" data-tact="claim" data-agent="' + esc(p.agent) + '"' + base + '>선점</button>';
+    } else if (p.status === 'claimed') {
+      html += '<button type="button" class="go" data-tact="in_progress"' + base + '>진행</button>';
+      html += '<button type="button" class="ok" data-tact="done"' + base + '>완료</button>';
+      html += '<button type="button" class="warn" data-tact="blocked"' + base + '>막힘</button>';
+    } else if (p.status === 'in_progress') {
+      html += '<button type="button" class="ok" data-tact="done"' + base + '>완료</button>';
+      html += '<button type="button" class="warn" data-tact="blocked"' + base + '>막힘</button>';
+    } else if (p.status === 'blocked') {
+      STUDIO_ORDER.forEach(function (a) {
+        if (a === p.agent) return;
+        html += '<button type="button" class="re" data-tact="reassign" data-to="' + a + '"' + base + '>재배정 → ' + AGENT_STUDIO[a].num + ' ' + esc(COL_NAME[a]) + '</button>';
+      });
+    } else if (p.status === 'done') {
+      html += '<button type="button" data-tact="open"' + base + '>되돌리기</button>';
+    }
+    return html;
+  }
+
+  function renderStudioTasks() {
+    var el = byId('studioTasks');
+    if (!el) return;
+    var list = (S.tasks || []).slice().sort(function (a, b) { return (Number(b.ts) || 0) - (Number(a.ts) || 0); });
+    if (!list.length) {
+      el.innerHTML = '<div class="task-card"><div class="tm-empty">아직 분담된 작업이 없어요. 위에서 한 줄 지시를 내리면 코디네이터가 파트를 나누고 각 AI가 선점(claim)합니다.</div></div>';
+      return;
+    }
+    var html = '';
+    list.slice(0, 6).forEach(function (t) {
+      var st = t.status || 'auto';
+      html += '<div class="task-card" data-task="' + esc(t.id) + '">';
+      html += '<div class="task-head"><span class="task-pill ' + esc(st) + '">' + esc(t.statusLabel || taskStatusLabel(st)) + '</span>' +
+        '<span class="task-text">' + esc(t.text) + '</span>' +
+        '<span class="task-time">코디네이터 ' + esc(COL_NAME[t.coordinator] || '') + ' · ' + esc(agoShort(t.ts)) + '</span></div>';
+      html += '<div class="task-parts">';
+      (t.parts || []).forEach(function (p) {
+        html += '<div class="tpart" data-part="' + esc(p.id) + '" data-agent="' + esc(p.agent) + '" data-status="' + esc(p.status) + '">';
+        html += '<span class="tpart-who">' + (AGENT_STUDIO[p.agent] ? AGENT_STUDIO[p.agent].num : '') + ' ' + esc(p.agentName || COL_NAME[p.agent] || p.agent) + '</span>';
+        html += '<span class="tpart-name">' + esc(p.label || '') + '</span>';
+        html += '<span class="tpart-st">' + esc(PART_STATUS_LABEL[p.status] || p.status) + '</span>';
+        html += '<div class="tpart-btns">' + partButtons(t, p) + '</div>';
+        if (p.note) html += '<div class="tpart-note">' + esc(p.note) + '</div>';
+        html += '</div>';
+      });
+      html += '</div></div>';
+    });
+    el.innerHTML = html;
   }
 
   function renderStudio(force) {
@@ -918,36 +1191,62 @@
     var sig = studioSig();
     if (!force && S.studioSig === sig) { updateBulkUI(); return; }
     S.studioSig = sig;
-    var html = '';
-    COLS.forEach(function (c) {
-      var x = S.columns[c.id];
-      var b = statusBadge(c.id);
-      var lastAi = null;
-      (x.messages || []).forEach(function (m) { if (m.kind === 'ai') lastAi = m; });
-      var statusText = x.status ? esc(x.status) : '기록 없음';
-      var pendingTxt = x.pendingCount > 0 ? ' · <b>새 질문 ' + x.pendingCount + '건 대기</b>' : ' · 대기 없음';
-      var replyTxt = lastAi
-        ? '<b>' + esc(agoShort(lastAi.ts)) + '</b> · ' + esc(shortText(lastAi.text || ('[' + (lastAi.mediaName || '첨부') + ']'), 56))
-        : '응답 기록 없음';
-      html += '<article class="scard' + (S.selected[c.id] ? ' selected' : '') + '" data-col="' + c.id + '">';
-      html += '<div class="scard-top">';
-      html += '<label class="scard-check"><input type="checkbox" class="studio-check" data-col="' + c.id + '"' + (S.selected[c.id] ? ' checked' : '') + ' aria-label="' + esc(c.name) + ' 선택"></label>';
-      html += avatarHtml(c.id);
-      html += '<div class="scard-id"><h3>' + esc(c.name) + (S.unread[c.id] ? ' <span class="scard-unread">새 답</span>' : '') + '</h3>' +
-        '<span class="scard-role">' + esc(c.role) + '</span></div>';
-      html += '<span class="col-badge ' + b.cls + '"><i class="dot"></i><b>' + b.label + '</b>' + (b.ago ? '<span class="ago">' + esc(b.ago) + '</span>' : '') + '</span>';
-      html += '</div>';
-      html += '<div class="scard-rows">';
-      html += '<div class="srow"><span class="srow-k">최근 상태</span><span class="srow-v"><span class="pill">' + statusText + '</span>' + pendingTxt + '</span></div>';
-      html += '<div class="srow"><span class="srow-k">마지막 응답</span><span class="srow-v">' + replyTxt + '</span></div>';
-      html += '<div class="srow"><span class="srow-k">역할</span><span class="srow-v">' + esc(c.short) + '</span></div>';
-      html += '</div>';
-      html += '<div class="scard-foot"><button class="ghost-btn" type="button" data-open-col="' + c.id + '">보드 열기</button>' +
-        '<button class="ghost-btn acc" type="button" data-send-col="' + c.id + '">지시하기</button></div>';
-      html += '</article>';
-    });
-    byId('studioCards').innerHTML = html;
+    renderStudioZones();
+    renderStudioCards();
+    renderStudioProgressLine();
+    renderStudioDispatch();
+    renderStudioTasks();
     updateBulkUI();
+  }
+
+  function renderTaskModal() {
+    var el = byId('taskModalList');
+    if (!el) return;
+    var list = (S.tasks || []).slice().sort(function (a, b) { return (Number(b.ts) || 0) - (Number(a.ts) || 0); });
+    if (!list.length) { el.innerHTML = '<div class="tm-empty">작업이 없어요.</div>'; return; }
+    el.innerHTML = list.map(function (t) {
+      return '<div class="tm-item" data-task="' + esc(t.id) + '"><span class="tm-st">' + esc(t.statusLabel || taskStatusLabel(t.status)) + '</span>' +
+        '<span class="tm-text">' + esc(t.text) + '</span>' +
+        '<button class="tm-del" type="button" data-tmdel="' + esc(t.id) + '">삭제</button></div>';
+    }).join('');
+  }
+  function openTaskModal() {
+    renderTaskModal();
+    byId('taskModal').hidden = false;
+  }
+  function closeTaskModal() { byId('taskModal').hidden = true; }
+
+  function sendDispatch() {
+    var input = byId('dispatchInput');
+    var text = input.value.trim();
+    if (!text) { toast('한 줄 지시를 입력하세요'); try { input.focus(); } catch (e) {} return; }
+    var coordEl = document.querySelector('input[name="coord"]:checked');
+    var coordinator = coordEl ? coordEl.value : 'muse';
+    if (coordinator !== 'muse' && coordinator !== 'pickle') coordinator = 'muse';
+    var btn = byId('btnDispatch');
+    if (btn) btn.disabled = true;
+    apiPost({ action: 'board_task_create', text: text, coordinator: coordinator }).then(function () {
+      input.value = '';
+      if (btn) btn.disabled = false;
+      toast('자동 분담을 시작했어요 — ' + COL_NAME[coordinator] + ' 코디네이터 · 각 AI가 파트를 선점합니다');
+      S.studioSig = null;
+      return refresh(false);
+    }, function (err) {
+      if (btn) btn.disabled = false;
+      toast('지시 실패: ' + (err && err.message ? err.message : '오류'));
+    });
+  }
+
+  function taskAction(act, taskId, partId, extra) {
+    extra = extra || {};
+    var payload = { action: 'board_task_' + act, taskId: taskId, partId: partId };
+    Object.keys(extra).forEach(function (k) { payload[k] = extra[k]; });
+    return apiPost(payload).then(function () {
+      S.studioSig = null;
+      return refresh(false);
+    }, function (err) {
+      toast('작업 처리 실패: ' + (err && err.message ? err.message : '오류'));
+    });
   }
 
   /* ---------------------------------------------------------------- 선택 / 하단 멀티 전송 바 */
@@ -1246,7 +1545,8 @@
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    'application/x-hwp', 'application/haansofthwp', 'application/vnd.hancom.hwpx', 'application/octet-stream'
+    'application/x-hwp', 'application/haansofthwp', 'application/vnd.hancom.hwpx', 'application/octet-stream',
+    'video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp'
   ];
 
   function handlePickedFile(file, cb) {
@@ -1353,51 +1653,108 @@
   }
 
   var HANDOFF_LABEL = { review: '검수 요청', 'continue': '이어서 작업' };
-  function sendHandoff(srcCol, msgId, targetCol, type) {
-    if (!COL_NAME[srcCol] || !COL_NAME[targetCol] || srcCol === targetCol) return;
+  function sendHandoffMulti(srcCol, msgId, targetCols, type) {
+    if (!COL_NAME[srcCol] || !Array.isArray(targetCols) || !targetCols.length) return;
     var m = findMsg(srcCol, msgId);
     if (!m) return;
     var label = HANDOFF_LABEL[type] || '검수 요청';
-    var tgtName = COL_NAME[targetCol];
+    var srcName = COL_NAME[srcCol];
     var body = String(m.text || '').trim();
-    var lines = [];
-    lines.push('[' + label + '] ' + COL_NAME[srcCol] + ' 답변을 ' + (type === 'review' ? '검수해 주세요.' : '이어서 진행해 주세요.'));
-    if (body) { lines.push(''); lines.push(body); }
-    if (m.mediaId) {
-      lines.push('');
-      lines.push('첨부: ' + (m.mediaName || '파일') + ' (mediaId ' + m.mediaId + ')');
-    }
-    var text = lines.join('\n');
-    if (text.length > 30000) text = text.slice(0, 30000);
-    queueSend(targetCol, {
-      kind: 'me', text: text, replyTo: msgId,
-      handoffFrom: srcCol, handoffType: type, handoffRef: msgId
+    var sent = [];
+    targetCols.forEach(function (targetCol) {
+      if (!COL_NAME[targetCol] || targetCol === srcCol) return;
+      var tgtName = COL_NAME[targetCol];
+      var lines = [];
+      lines.push('[' + label + '] ' + srcName + ' → ' + tgtName + ' · ' + srcName + ' 답변을 ' + (type === 'review' ? '검수해 주세요.' : '이어서 진행해 주세요.'));
+      lines.push('지시 주체: 김현율');
+      if (body) { lines.push(''); lines.push(body); }
+      if (m.mediaId) {
+        lines.push('');
+        lines.push('첨부: ' + (m.mediaName || '파일') + ' (mediaId ' + m.mediaId + ')');
+      }
+      var text = lines.join('\n');
+      if (text.length > 30000) text = text.slice(0, 30000);
+      queueSend(targetCol, {
+        kind: 'me', text: text, replyTo: msgId,
+        handoffFrom: srcCol, handoffType: type, handoffRef: msgId
+      });
+      sent.push(tgtName);
     });
-    toast(tgtName + '에 ' + label + '을 보냈어요');
+    if (sent.length) toast(sent.join(' · ') + '에 ' + label + '을 보냈어요');
   }
 
-  /* ---------------------------------------------------------------- 핸드오프 팝오버 */
-  function openHandoffPop(col, id, anchor) {
-    closeCtx();
+  /* ---------------------------------------------------------------- 핸드오프 팝오버 (여러 칸 체크박스 다중 전달) */
+  function positionPop(pop, anchor, gap) {
+    var r = (anchor && anchor.getBoundingClientRect) ? anchor.getBoundingClientRect() : { left: 8, right: 8, top: 8, bottom: 8 };
+    var pw = pop.offsetWidth, ph = pop.offsetHeight;
+    var left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - pw - 8));
+    var top = r.bottom + gap;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - gap);
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+  }
+  function updateHoGo() {
     var pop = byId('handoffPop');
-    var html = '<div class="ctx-label">' + esc(COL_NAME[col]) + ' 답변을 다른 AI에게</div>';
-    otherCols(col).forEach(function (target) {
-      html += '<button class="ctx-item" type="button" data-ho="' + target.id + '" data-ht="review">' + avatarHtml(target.id, 'xs') + '<span>' + esc(target.name) + ' · 검수 요청</span></button>';
-      html += '<button class="ctx-item" type="button" data-ho="' + target.id + '" data-ht="continue">' + avatarHtml(target.id, 'xs') + '<span>' + esc(target.name) + ' · 이어서 작업</span></button>';
+    if (!pop || pop.hidden) return;
+    var n = $all('input[data-ho-col]:checked', pop).length;
+    var btn = pop.querySelector('[data-ho-go]');
+    if (btn) { btn.textContent = '전달 (' + n + ')'; btn.disabled = n === 0; }
+  }
+  function openHandoffPop(col, id, anchor) {
+    closeCtx(); closeAttachPop();
+    var pop = byId('handoffPop');
+    var targets = otherCols(col);
+    var html = '<div class="ho-head">' + esc(COL_NAME[col]) + ' 답변을 다른 칸에 전달</div><div class="ho-targets">';
+    targets.forEach(function (t) {
+      html += '<label class="ho-chk"><input type="checkbox" data-ho-col="' + t.id + '" checked>' + avatarHtml(t.id, 'xs') + '<span>' + esc(t.name) + '</span></label>';
     });
+    html += '</div><div class="ho-types">';
+    html += '<label class="ho-type"><input type="radio" name="hoType" value="review" checked><span>검수 요청</span></label>';
+    html += '<label class="ho-type"><input type="radio" name="hoType" value="continue"><span>이어서 작업</span></label>';
+    html += '</div><div class="ho-actions"><button class="ghost-btn" type="button" data-ho-cancel>취소</button><button class="primary" type="button" data-ho-go>전달 (' + targets.length + ')</button></div>';
     pop.innerHTML = html;
     pop.dataset.srcCol = col; pop.dataset.srcId = id;
     pop.hidden = false;
     ctxOpenTs = Date.now();
+    positionPop(pop, anchor, 6);
+    updateHoGo();
+  }
+  function closeHandoffPop() { var p = byId('handoffPop'); if (p) { p.hidden = true; p.innerHTML = ''; } }
+
+  /* ---------------------------------------------------------------- 첨부 선택 팝오버 (갤러리 / 파일 분리) */
+  function openAttachPop(anchor, target) {
+    closeCtx(); closeHandoffPop();
+    var pop = byId('attachPop');
+    if (!pop) return;
+    attachTarget = target;
+    pop.hidden = false;
+    ctxOpenTs = Date.now();
     var r = anchor.getBoundingClientRect();
+    pop.style.left = '8px'; pop.style.top = '8px';
     var pw = pop.offsetWidth, ph = pop.offsetHeight;
     var left = Math.min(Math.max(8, r.left), Math.max(8, window.innerWidth - pw - 8));
-    var top = r.bottom + 6;
-    if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+    var top = r.top - ph - 8;
+    if (top < 8) top = r.bottom + 8;
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, window.innerHeight - ph - 8);
     pop.style.left = left + 'px';
     pop.style.top = top + 'px';
   }
-  function closeHandoffPop() { var p = byId('handoffPop'); if (p) { p.hidden = true; p.innerHTML = ''; } }
+  function closeAttachPop() {
+    var p = byId('attachPop');
+    if (p) p.hidden = true;
+    attachTarget = null;
+  }
+  function chooseAttach(kind) {
+    var tgt = attachTarget;
+    closeAttachPop();
+    if (!tgt) return;
+    var input = tgt.type === 'bulk' ? byId('bulkFile') : (composerEl(tgt.col) ? composerEl(tgt.col).querySelector('.file-input') : null);
+    if (!input) return;
+    if (kind === 'gallery') input.setAttribute('accept', 'image/*,video/*');
+    else input.setAttribute('accept', '*/*');
+    input.value = '';
+    try { input.click(); } catch (e) {}
+  }
 
   /* ---------------------------------------------------------------- 컨텍스트 메뉴 (우클릭·롱프레스 전용) */
   function ctxBtn(act, label, icon, cls) {
@@ -1407,19 +1764,16 @@
   function openCtx(col, id, x, y) {
     var m = findMsg(col, id);
     if (!m) return;
-    closeCtx(); closeHandoffPop();
+    closeCtx(); closeHandoffPop(); closeAttachPop();
     var menu = byId('ctxMenu');
-    var isAi = m.kind === 'ai';
+    var isAi = m.kind === 'ai' && !m.handoffFrom;
     var html = '';
     html += ctxBtn('reply', '답장', ICON.reply);
     html += ctxBtn('copy', '복사', ICON.copy);
     html += ctxBtn('pin', m.pinned ? '고정 해제' : '고정 (핀)', ICON.pin, m.pinned ? 'on' : '');
     if (isAi) {
-      html += '<div class="ctx-sep"></div><div class="ctx-label">다른 AI에게 전달</div>';
-      otherCols(col).forEach(function (t) {
-        html += '<button class="ctx-item" type="button" data-ctx="handoff" data-h="' + t.id + '" data-ht="review">' + avatarHtml(t.id, 'xs') + '<span>' + esc(t.name) + '에 검수 요청</span></button>';
-        html += '<button class="ctx-item" type="button" data-ctx="handoff" data-h="' + t.id + '" data-ht="continue">' + avatarHtml(t.id, 'xs') + '<span>' + esc(t.name) + '에 이어서 작업</span></button>';
-      });
+      html += '<div class="ctx-sep"></div>';
+      html += ctxBtn('handoff-all', '다른 칸 전달…', ICON.forward);
     }
     html += '<div class="ctx-sep"></div>';
     html += ctxBtn('delete', '삭제', ICON.trash, 'danger');
@@ -1627,6 +1981,67 @@
       }
     });
 
+    // 스튜디오 01~03 스테이지 칩 → 해당 대화 칸 이동
+    byId('studioZones').addEventListener('click', function (e) {
+      var chip = e.target.closest('[data-zone]');
+      if (!chip) return;
+      goBoardCol(chip.getAttribute('data-zone'));
+    });
+
+    // 한 줄 지시 · 자동 분담
+    byId('btnDispatch').addEventListener('click', sendDispatch);
+    byId('dispatchInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendDispatch(); }
+    });
+    $all('input[name="coord"]').forEach(function (rb) {
+      rb.addEventListener('change', function () { if (rb.checked) S.coordinator = rb.value; });
+    });
+
+    // 분담 작업 파트 버튼 (선점 · 진행 · 완료 · 막힘 · 재배정)
+    byId('studioTasks').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-tact]');
+      if (!btn) return;
+      var act = btn.getAttribute('data-tact');
+      var taskId = btn.getAttribute('data-task');
+      var partId = btn.getAttribute('data-part');
+      if (act === 'claim') {
+        taskAction('claim', taskId, partId, { agent: btn.getAttribute('data-agent') || '' });
+      } else if (act === 'reassign') {
+        taskAction('reassign', taskId, partId, { to: btn.getAttribute('data-to') || '' });
+      } else {
+        taskAction('update', taskId, partId, { status: act });
+      }
+    });
+
+    // 작업 정리 모달
+    byId('btnTaskManage').addEventListener('click', openTaskModal);
+    byId('taskModalClose').addEventListener('click', closeTaskModal);
+    byId('taskModal').addEventListener('click', function (e) { if (e.target === byId('taskModal')) closeTaskModal(); });
+    byId('taskModalList').addEventListener('click', function (e) {
+      var del = e.target.closest('[data-tmdel]');
+      if (!del) return;
+      var id = del.getAttribute('data-tmdel');
+      apiPost({ action: 'board_task_delete', id: id }).then(function () {
+        S.studioSig = null; return refresh(false);
+      }, function (err) { toast('삭제 실패: ' + (err && err.message ? err.message : '오류')); });
+    });
+    byId('taskClearDone').addEventListener('click', function () {
+      apiPost({ action: 'board_task_clear', scope: 'done' }).then(function (data) {
+        S.studioSig = null;
+        toast(data && data.removed ? (data.removed + '건 정리했어요') : '비울 완료 작업이 없어요');
+        return refresh(false);
+      }, function (err) { toast('비우기 실패: ' + (err && err.message ? err.message : '오류')); });
+    });
+    byId('taskClearAll').addEventListener('click', function () {
+      openConfirm('작업 전체 비우기', '진행 중인 작업과 작업 문구를 모두 비웁니다. 계속할까요?', '전체 비우기', function () {
+        apiPost({ action: 'board_task_clear', scope: 'all' }).then(function (data) {
+          S.studioSig = null;
+          toast(data && data.removed ? ('작업 ' + data.removed + '건을 비웠어요') : '비울 작업이 없어요');
+          return refresh(false);
+        }, function (err) { toast('비우기 실패: ' + (err && err.message ? err.message : '오류')); });
+      });
+    });
+
     // 칸별 이벤트
     COLS.forEach(function (c) {
       var col = c.id;
@@ -1665,7 +2080,7 @@
       comp.querySelector('.send-btn').addEventListener('click', function () { sendFromComposer(col); });
 
       var fileInput = comp.querySelector('.file-input');
-      comp.querySelector('.attach-btn').addEventListener('click', function () { fileInput.click(); });
+      comp.querySelector('.attach-btn').addEventListener('click', function (e) { openAttachPop(e.currentTarget, { type: 'composer', col: col }); });
       fileInput.addEventListener('change', function () {
         var f = fileInput.files && fileInput.files[0];
         fileInput.value = '';
@@ -1856,7 +2271,7 @@
     byId('bulkInput').addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendBulk(); }
     });
-    byId('bulkAttachBtn').addEventListener('click', function () { byId('bulkFile').click(); });
+    byId('bulkAttachBtn').addEventListener('click', function (e) { openAttachPop(e.currentTarget, { type: 'bulk' }); });
     byId('bulkFile').addEventListener('change', function () {
       var f = byId('bulkFile').files && byId('bulkFile').files[0];
       byId('bulkFile').value = '';
@@ -1893,17 +2308,17 @@
       }
     });
 
-    // 컨텍스트 메뉴 / 핸드오프 팝오버 클릭
+    // 컨텍스트 메뉴 / 다중 핸드오프 팝오버 / 첨부 선택 팝오버 클릭
     byId('ctxMenu').addEventListener('click', function (e) {
       var item = e.target.closest('[data-ctx]');
       if (!item) return;
       var menu = byId('ctxMenu');
       var col = menu.dataset.col, id = menu.dataset.id;
       var act = item.getAttribute('data-ctx');
-      if (act === 'handoff') {
-        var h = item.getAttribute('data-h'), ht = item.getAttribute('data-ht');
+      if (act === 'handoff-all') {
+        var artEl = byId('msgs-' + col).querySelector('.msg[data-id="' + id + '"]');
         closeCtx();
-        sendHandoff(col, id, h, ht);
+        openHandoffPop(col, id, artEl || item);
         return;
       }
       closeCtx();
@@ -1914,23 +2329,36 @@
       else if (act === 'pin') togglePin(col, id);
       else if (act === 'delete') askDelete(col, id);
     });
+    byId('handoffPop').addEventListener('change', function (e) {
+      if (e.target && e.target.matches && e.target.matches('input[data-ho-col]')) updateHoGo();
+    });
     byId('handoffPop').addEventListener('click', function (e) {
-      var item = e.target.closest('[data-ho]');
-      if (!item) return;
+      if (e.target.closest('[data-ho-cancel]')) { closeHandoffPop(); return; }
+      var go = e.target.closest('[data-ho-go]');
+      if (!go) return;
       var pop = byId('handoffPop');
       var srcCol = pop.dataset.srcCol, srcId = pop.dataset.srcId;
+      var targets = $all('input[data-ho-col]:checked', pop).map(function (cb) { return cb.getAttribute('data-ho-col'); });
+      var typeEl = pop.querySelector('input[name="hoType"]:checked');
+      var type = typeEl ? typeEl.value : 'review';
+      if (!targets.length) { toast('전달할 칸을 고르세요'); return; }
       closeHandoffPop();
-      sendHandoff(srcCol, srcId, item.getAttribute('data-ho'), item.getAttribute('data-ht'));
+      sendHandoffMulti(srcCol, srcId, targets, type);
+    });
+    byId('attachPop').addEventListener('click', function (e) {
+      var opt = e.target.closest('[data-att]');
+      if (!opt) return;
+      chooseAttach(opt.getAttribute('data-att'));
     });
 
     // 바깥 클릭·스크롤·Escape 시 메뉴 닫기
     document.addEventListener('pointerdown', function (e) {
-      if (e.target.closest && e.target.closest('#ctxMenu, #handoffPop')) return;
-      closeCtx(); closeHandoffPop();
+      if (e.target.closest && e.target.closest('#ctxMenu, #handoffPop, #attachPop')) return;
+      closeCtx(); closeHandoffPop(); closeAttachPop();
     }, true);
     document.addEventListener('scroll', function () {
       if (Date.now() - ctxOpenTs < 700) return; // 메뉴를 연 직후의 자동 스크롤(부드러운 스크롤)로 닫히지 않게
-      closeCtx(); closeHandoffPop();
+      closeCtx(); closeHandoffPop(); closeAttachPop();
     }, true);
 
     // 확인 모달
@@ -1945,8 +2373,9 @@
     // 키보드
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
-        closeCtx(); closeHandoffPop(); closeLightbox();
+        closeCtx(); closeHandoffPop(); closeAttachPop(); closeLightbox();
         if (!byId('confirmModal').hidden) closeConfirm();
+        if (!byId('taskModal').hidden) closeTaskModal();
         document.body.classList.remove('search-open');
       }
     });

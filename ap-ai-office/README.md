@@ -62,7 +62,7 @@ assets/                    히어로 이미지·앱 아이콘
 
 개인 사업(AP파트너) 운영용으로 제작되었습니다.
 
-## 🤖 AI 중계 보드 (board.html · v6.6)
+## 🤖 AI 중계 보드 (board.html · v6.13)
 
 `https://hyunyul89-design.github.io/ap-ai-office/board.html` — **피클 · Muse · Instinct** 3칸 AI 중계 보드.
 
@@ -87,3 +87,14 @@ assets/                    히어로 이미지·앱 아이콘
   - 첨부는 스프레드시트 `BoardImg` 시트에 청크로 저장(Drive 권한 불필요, `name` 열 추가).
   - `Board` 시트 새 열: `clientMsgId` · `mediaName` · `mediaSize` · `handoffFrom` · `handoffType` · `handoffRef` (기존 시트에 헤더 자동 추가).
 - 스프레드시트 시트: `Board`(대화) · `BoardImg`(이미지·파일) — 기존 `Rooms`/`Messages`/`Tasks`/`Agents`는 그대로.
+
+### v6.13 추가 (3D 팀 스튜디오 · 자동 분담 · PWA v13)
+- **3D 클레이 캐릭터 팀 스튜디오**: `assets/clay-muse.webp`(01 Muse 크림/베이지) · `clay-pickle.webp`(02 피클 라일락/오렌지) · `clay-instinct.webp`(03 Instinct 하늘 안테나). 상단 부제 `팀 스튜디오 · 한 명을 시키면 나머지 자동`, `01 Muse` · `02 피클` · `03 Instinct` 스테이지 칩 바(작업 중 컬러 발광, 클릭 시 해당 대화 칸 이동).
+- **캐릭터 카드**: 번호 배지 · 고유 컬러 틴트 · 3D 캐릭터 · 역할 한 줄(`팀 주력 · 분담` / `총괄 · 구현 · 배포` / `리서치 · 검수`) · 상태 배지(`대기`/`작업 중` + 활성 링 모션) · 확인 시간(`방금 확인`, `N분 전`) · 최근 전달/지시 요약 배지(`→ 피클 전달 · …`) · 진행률(`0%` 등).
+- **한 줄 지시 자동 분담**: 지시 카드에서 코디네이터(Muse 또는 피클)를 고르고 한 줄 지시 → `자동 분담 · 분담 대기 중`으로 3개 파트(기획·분담 / 구현·배포 / 리서치·검수)가 만들어지고, 각 AI가 `board_task_claim`으로 선점 잠금 → `board_task_update`(claimed→in_progress→done/blocked)로 진행률을 올린다. 막힌 파트는 `board_task_reassign`으로 다른 AI에게 즉시 재배정. 지시 카드 안 `완료 X / Y · %` 진행률 바·에이전트별 상태 칩, 무대 아래 진행 라인.
+- **작업 정리**: 에이전트가 `대기`로 돌아오면 이전 작업 문구(`workLine`) 자동 초기화. 스튜디오 `작업 정리` 모달에서 완료 작업 비우기 / 전체 비우기 / 개별 삭제(`board_task_clear`·`board_task_delete`, 마스터 전용).
+- **다중 칸 전달**: 말풍선 우클릭·롱프레스 `다른 칸 전달…`(또는 `전달`) → 다른 칸들을 체크박스로 여러 개 골라 검수 요청/이어서 작업을 한 번에 중복 전달. 전달 말풍선에는 `지시 주체 · 김현율` 머리말과 `A → B` 배지·종류가 항상 표시.
+- **말풍선 정렬 통일**: 각 칸에서 해당 AI 본인 답만 왼쪽, 사용자 메시지와 다른 칸 전달 말풍선은 모두 오른쪽(전달 말풍선은 옅은 틴트로 구분).
+- **첨부 선택 분리**: 첨부 버튼 → 이모지 없는 팝오버 `갤러리(사진 · 동영상)` / `파일(문서 · 카메라)` — 각각 `accept="image/*,video/*"` / `accept="*/*"`로 바로 열림.
+- **PWA 캐시 즉시 갱신**: 정적 자산 `?v=13`, `sw.js` 캐시 `apao-v13`, `skipWaiting()`+`clients.claim()`+구버전 캐시 삭제, HTML·JS·CSS 네트워크 우선(실패 시 캐시).
+- **백엔드 추가 action**: `board_rev`(경량 rev 확인) · `board_task_create`/`board_task_claim`/`board_task_update`/`board_task_reassign`/`board_task_delete`/`board_task_clear`, `board_state`에 `tasks`·`workLine`, `board_pending`에 `tasks` 추가(기존 필드 100% 유지).

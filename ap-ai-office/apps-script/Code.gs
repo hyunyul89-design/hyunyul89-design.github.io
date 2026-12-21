@@ -37,7 +37,7 @@
 var PROP_SS = 'APAO_SPREADSHEET_ID';
 var PROP_ADMIN_KEY = 'APAO_ADMIN_KEY';
 var PROP_AGENT_KEY = 'APAO_AGENT_KEY';
-var APP_VERSION = '1.2';
+var APP_VERSION = '1.3';
 var MAX_TEXT = 4000;
 var MAX_MESSAGES_PER_ROOM_READ = 30;
 
@@ -149,6 +149,27 @@ function route_(p, callback, method) {
         break;
       case 'board_status':
         out = handleBoardStatus_(p);
+        break;
+      case 'board_rev':
+        out = handleBoardRev_(p);
+        break;
+      case 'board_task_create':
+        out = handleBoardTaskCreate_(p);
+        break;
+      case 'board_task_claim':
+        out = handleBoardTaskClaim_(p);
+        break;
+      case 'board_task_update':
+        out = handleBoardTaskUpdate_(p);
+        break;
+      case 'board_task_reassign':
+        out = handleBoardTaskReassign_(p);
+        break;
+      case 'board_task_delete':
+        out = handleBoardTaskDelete_(p);
+        break;
+      case 'board_task_clear':
+        out = handleBoardTaskClear_(p);
         break;
       case 'board_img':
         out = handleBoardImg_(p);
@@ -745,11 +766,25 @@ var BOARD_FILE_MIMES = [
   'application/msword', 'application/vnd.ms-excel', 'application/vnd.ms-powerpoint',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp'
 ];
 var BOARD_IMG_CHUNK = 40000;
 var BOARD_MAX_TEXT = 30000;
 var BOARD_STATE_CAP = 300;
+var BOARD_VERSION = '6.13';
+
+/* 자동 분담 작업(task) — Script Properties 에 JSON 으로 저장 (9KB 한도 고려해 상한 유지) */
+var BOARD_TASKS_PROP = 'APAO_BOARD_TASKS';
+var BOARD_TASK_CAP = 12;
+var BOARD_TASK_PROP_MAX = 8200;
+var BOARD_TASK_DONE_TTL = 24 * 3600 * 1000;
+var BOARD_TASK_PART_DEFS = [
+  { agent: 'muse',     label: '기획 · 리서치 · 분담 정리' },
+  { agent: 'pickle',   label: '구현 · 배포 · 최종검수' },
+  { agent: 'instinct', label: '리서치 · 교차검수' }
+];
+var BOARD_TASK_PART_STATUS = ['open', 'claimed', 'in_progress', 'done', 'blocked'];
 
 function boardClearProp_(col) { return 'APAO_BOARD_CLEAR_' + String(col).toUpperCase(); }
 function boardStatusProp_(col) { return 'APAO_BOARD_STATUS_' + String(col).toUpperCase(); }
@@ -839,7 +874,7 @@ function bumpBoardRev_(props) {
 
 function boardParseStatus_(props, col) {
   var raw = props.getProperty(boardStatusProp_(col));
-  var st = { status: '', lastCheck: 0, lastSeenAt: 0, updatedAt: 0 };
+  var st = { status: '', lastCheck: 0, lastSeenAt: 0, updatedAt: 0, workLine: '' };
   if (raw) {
     try {
       var o = JSON.parse(raw);
@@ -850,10 +885,150 @@ function boardParseStatus_(props, col) {
         if (st.lastSeenAt > st.lastCheck) st.lastCheck = st.lastSeenAt;
         if (st.lastCheck > st.lastSeenAt) st.lastSeenAt = st.lastCheck;
         st.updatedAt = Number(o.updatedAt) || 0;
+        st.workLine = (st.status === '대기') ? '' : String(o.workLine || '');
       }
     } catch (e) {}
   }
   return st;
+}
+
+/* ---------- 자동 분담 작업(task) 저장·계산 ---------- */
+function readBoardTasks_(props) {
+  var raw = '';
+  try { raw = props.getProperty(BOARD_TASKS_PROP) || ''; } catch (e) { raw = ''; }
+  if (!raw) return [];
+  var arr;
+  try { arr = JSON.parse(raw); } catch (e) { return []; }
+  if (!Array.isArray(arr)) return [];
+  var out = [];
+  arr.forEach(function (t) {
+    if (!t || !t.id || !Array.isArray(t.parts)) return;
+    out.push({
+      id: String(t.id), text: String(t.text || ''), ts: Number(t.ts) || 0, updatedAt: Number(t.updatedAt) || 0,
+      coordinator: t.coordinator === 'pickle' ? 'pickle' : 'muse', status: String(t.status || ''),
+      createdBy: String(t.createdBy || ''), doneAt: Number(t.doneAt) || 0, reassignCount: Number(t.reassignCount) || 0,
+      parts: t.parts.map(function (p, i) {
+        p = p || {};
+        return {
+          id: String(p.id || (t.id + '-p' + (i + 1))),
+          agent: (BOARD_COL_IDS.indexOf(p.agent) >= 0 ? p.agent : 'muse'),
+          label: String(p.label || ''),
+          status: (BOARD_TASK_PART_STATUS.indexOf(p.status) >= 0 ? p.status : 'open'),
+          note: String(p.note || ''), claimedAt: Number(p.claimedAt) || 0, updatedAt: Number(p.updatedAt) || 0,
+          doneAt: Number(p.doneAt) || 0, reassignedFrom: String(p.reassignedFrom || '')
+        };
+      })
+    });
+  });
+  return pruneBoardTasks_(out);
+}
+
+function pruneBoardTasks_(tasks, now) {
+  now = now || Date.now();
+  var out = [];
+  tasks.forEach(function (t) {
+    var st = boardTaskDeriveStatus_(t);
+    t.status = st;
+    if (st === 'done') {
+      if (!t.doneAt) t.doneAt = t.updatedAt || t.ts || now;
+      if (now - t.doneAt > BOARD_TASK_DONE_TTL) return;
+    } else {
+      t.doneAt = 0;
+    }
+    out.push(t);
+  });
+  if (out.length > BOARD_TASK_CAP) out = out.slice(out.length - BOARD_TASK_CAP);
+  return out;
+}
+
+function writeBoardTasks_(props, tasks) {
+  var list = tasks.slice();
+  var js = JSON.stringify(list);
+  // Properties 값 9KB 한도 — 넘치면 오래된 완료 작업부터, 그다음 오래된 작업부터 덜어낸다.
+  while (js.length > BOARD_TASK_PROP_MAX && list.length > 0) {
+    var drop = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (boardTaskDeriveStatus_(list[i]) === 'done') { drop = i; break; }
+    }
+    if (drop < 0) drop = 0;
+    list.splice(drop, 1);
+    js = JSON.stringify(list);
+  }
+  props.setProperty(BOARD_TASKS_PROP, js);
+  return list;
+}
+
+function boardTaskCounts_(t) {
+  var c = { total: 0, open: 0, claimed: 0, inProgress: 0, done: 0, blocked: 0 };
+  (t.parts || []).forEach(function (p) {
+    c.total++;
+    if (p.status === 'open') c.open++;
+    else if (p.status === 'claimed') c.claimed++;
+    else if (p.status === 'in_progress') c.inProgress++;
+    else if (p.status === 'done') c.done++;
+    else if (p.status === 'blocked') c.blocked++;
+  });
+  return c;
+}
+
+function boardTaskDeriveStatus_(t) {
+  var c = boardTaskCounts_(t);
+  if (!c.total) return 'done';
+  if (c.done === c.total) return 'done';
+  if (c.open > 0) return 'auto';
+  if (c.claimed + c.inProgress === 0 && c.blocked > 0) return 'blocked';
+  return 'in_progress';
+}
+
+function boardTaskStatusLabel_(st) {
+  if (st === 'done') return '완료';
+  if (st === 'blocked') return '막힘 · 재배정 필요';
+  if (st === 'in_progress') return '작업 중';
+  return '자동 분담 · 분담 대기 중';
+}
+
+function boardTaskOut_(t) {
+  var c = boardTaskCounts_(t);
+  var st = boardTaskDeriveStatus_(t);
+  var pct = c.total ? Math.round(c.done / c.total * 100) : 0;
+  return {
+    id: t.id, text: t.text, ts: t.ts, updatedAt: t.updatedAt,
+    coordinator: t.coordinator, coordinatorName: BOARD_COL_NAMES[t.coordinator] || '',
+    createdBy: t.createdBy || '',
+    status: st, statusLabel: boardTaskStatusLabel_(st),
+    counts: c, progress: pct, reassignCount: t.reassignCount || 0, doneAt: t.doneAt || 0,
+    parts: (t.parts || []).map(function (p) {
+      return {
+        id: p.id, agent: p.agent, agentName: BOARD_COL_NAMES[p.agent] || p.agent, label: p.label,
+        status: p.status, note: p.note, claimedAt: p.claimedAt, updatedAt: p.updatedAt,
+        doneAt: p.doneAt, reassignedFrom: p.reassignedFrom
+      };
+    })
+  };
+}
+
+function touchBoardTask_(t, now) {
+  now = now || Date.now();
+  if (t.parts && t.parts.length && t.parts.every(function (p) { return p.status === 'done'; })) {
+    t.doneAt = t.doneAt || now;
+  } else {
+    t.doneAt = 0;
+  }
+  t.updatedAt = now;
+  t.status = boardTaskDeriveStatus_(t);
+}
+
+function findBoardTask_(tasks, id) {
+  id = String(id || '').trim();
+  if (!id) return null;
+  for (var i = 0; i < tasks.length; i++) if (tasks[i].id === id) return tasks[i];
+  return null;
+}
+
+function findBoardTaskPart_(task, partId) {
+  if (!task || !partId) return null;
+  for (var i = 0; i < task.parts.length; i++) if (task.parts[i].id === partId) return task.parts[i];
+  return null;
 }
 
 function readBoardRows_(ss) {
@@ -961,13 +1136,13 @@ function handleBoardState_(p) {
   if (!nocache && p.rev !== undefined && p.rev !== null && String(p.rev) !== '' && String(p.rev) === rev) {
     return {
       ok: true, unchanged: true, rev: Number(rev) || 0,
-      board: { name: 'AI 중계 보드', version: '6.6' },
+      board: { name: 'AI 중계 보드', version: BOARD_VERSION },
       viewer: { role: actor.role, col: actor.col }
     };
   }
 
   var cache = CacheService.getScriptCache();
-  var ck = 'apao_board_state_v3_' + rev;
+  var ck = 'apao_board_state_v4_' + rev;
   var hit = null;
   if (!nocache) {
     try { hit = cache.get(ck); } catch (e) {}
@@ -1009,17 +1184,21 @@ function handleBoardState_(p) {
       lastCheck: st.lastCheck,
       lastSeenAt: st.lastSeenAt || st.lastCheck,
       status: st.status || '',
+      workLine: st.workLine || '',
       lastReplyAt: lastAiTs,
       lastMeAt: lastMeTs,
       lastMessageAt: lastAnyTs
     };
   });
 
+  var tasksOut = readBoardTasks_(props).map(boardTaskOut_);
+
   var out = {
     ok: true,
     rev: Number(rev) || 0,
-    board: { name: 'AI 중계 보드', version: '6.6' },
+    board: { name: 'AI 중계 보드', version: BOARD_VERSION },
     columns: cols,
+    tasks: tasksOut,
     viewer: { role: actor.role, col: actor.col }
   };
   try {
@@ -1043,6 +1222,7 @@ function handleBoardPending_(p) {
   st.updatedAt = now;
   if (p.status && BOARD_STATUS_LIST.indexOf(String(p.status)) >= 0) st.status = String(p.status);
   else if (!st.status) st.status = '감시 중';
+  if (st.status === '대기') st.workLine = '';
   props.setProperty(boardStatusProp_(col), JSON.stringify(st));
   bumpBoardRev_(props);
 
@@ -1058,12 +1238,21 @@ function handleBoardPending_(p) {
       handoffFrom: m.handoffFrom || '', handoffType: m.handoffType || '', handoffRef: m.handoffRef || ''
     };
   });
+  // 내 칸이 맡은(또는 내가 코디네이터인) 진행 중 작업 파트 — 에이전트가 바로 선점(claim)할 수 있게 함께 내려준다.
+  var myTasks = readBoardTasks_(props).filter(function (t) { return boardTaskDeriveStatus_(t) !== 'done'; }).map(function (t) {
+    var o = boardTaskOut_(t);
+    return {
+      id: o.id, text: o.text, coordinator: o.coordinator, status: o.status, statusLabel: o.statusLabel, progress: o.progress,
+      myParts: o.parts.filter(function (pt) { return pt.agent === col && pt.status !== 'done'; })
+    };
+  }).filter(function (t) { return t.myParts.length > 0 || t.coordinator === col; });
   return {
     ok: true,
     col: col,
     pending: items.length ? 'Y' : 'N',
     count: items.length,
     items: itemsOut,
+    tasks: myTasks,
     status: st.status,
     lastCheck: st.lastCheck,
     lastSeenAt: st.lastSeenAt,
@@ -1237,10 +1426,237 @@ function handleBoardStatus_(p) {
   var now = Date.now();
   st.status = status;
   st.updatedAt = now;
+  // '대기' 로 돌아오면 이전 작업 문구를 자동 초기화한다.
+  if (status === '대기') st.workLine = '';
+  else if (p.work !== undefined) st.workLine = String(p.work || '').replace(/\s+/g, ' ').trim().slice(0, 140);
   if (String(p.touch || '') !== '0') { st.lastCheck = now; st.lastSeenAt = now; }
   actor.props.setProperty(boardStatusProp_(col), JSON.stringify(st));
   bumpBoardRev_(actor.props);
-  return { ok: true, col: col, status: st.status, lastCheck: st.lastCheck, lastSeenAt: st.lastSeenAt || st.lastCheck };
+  return { ok: true, col: col, status: st.status, workLine: st.workLine, lastCheck: st.lastCheck, lastSeenAt: st.lastSeenAt || st.lastCheck };
+}
+
+/* ---------- 경량 rev 확인 (변화 없음 최소 응답) ---------- */
+function handleBoardRev_(p) {
+  var props = PropertiesService.getScriptProperties();
+  var given = boardKeyFrom_(p);
+  if (!given) throw new Error('인증 키가 없습니다. ?key=KEY (또는 본문 key) 를 넣어 주세요.');
+  var role = null, col = null;
+  if (given === props.getProperty(PROP_ADMIN_KEY) || given === props.getProperty(PROP_AGENT_KEY)) role = 'master';
+  else {
+    for (var i = 0; i < BOARD_COL_IDS.length; i++) {
+      var c = BOARD_COL_IDS[i];
+      var k = props.getProperty(BOARD_KEY_PROP[c]);
+      if (k && given === k) { role = 'agent'; col = c; break; }
+    }
+  }
+  if (!role) throw new Error('키가 올바르지 않습니다.');
+  var rev = Number(props.getProperty(BOARD_REV_PROP) || '0') || 0;
+  return { ok: true, rev: rev, board: { name: 'AI 중계 보드', version: BOARD_VERSION }, viewer: { role: role, col: col } };
+}
+
+/* ---------- 팀 스튜디오 한 줄 지시 · 자동 분담 (create/claim/update/reassign/delete/clear) ---------- */
+function handleBoardTaskCreate_(p) {
+  var actor = boardActor_(p);
+  var text = String(p.text == null ? '' : p.text).replace(/\s+/g, ' ').trim();
+  if (!text) throw new Error('지시 내용(text)이 비어 있습니다.');
+  if (text.length > 160) text = text.slice(0, 160);
+  var coordinator = String(p.coordinator || 'muse').toLowerCase();
+  if (coordinator !== 'muse' && coordinator !== 'pickle') coordinator = 'muse';
+  if (actor.role === 'agent' && actor.col !== coordinator) throw new Error('지시는 마스터 또는 코디네이터(' + BOARD_COL_NAMES[coordinator] + ')만 만들 수 있습니다.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var props = actor.props;
+    var now = Date.now();
+    var tasks = readBoardTasks_(props);
+    var tid = 't-' + Utilities.getUuid().slice(0, 8);
+    var parts = BOARD_TASK_PART_DEFS.map(function (d, i) {
+      var isCoord = d.agent === coordinator;
+      return {
+        id: tid + '-p' + (i + 1), agent: d.agent, label: d.label,
+        status: isCoord ? 'claimed' : 'open',
+        note: isCoord ? '코디네이터 · 분담 설계' : '',
+        claimedAt: isCoord ? now : 0, updatedAt: now, doneAt: 0, reassignedFrom: ''
+      };
+    });
+    var task = {
+      id: tid, text: text, ts: now, updatedAt: now, coordinator: coordinator,
+      createdBy: actor.role === 'master' ? '김현율' : BOARD_COL_NAMES[coordinator],
+      status: 'auto', doneAt: 0, reassignCount: 0, parts: parts
+    };
+    tasks.push(task);
+    tasks = writeBoardTasks_(props, pruneBoardTasks_(tasks, now));
+    bumpBoardRev_(props);
+    return { ok: true, task: boardTaskOut_(task), tasks: (tasks || []).map(boardTaskOut_) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleBoardTaskClaim_(p) {
+  var actor = boardActor_(p);
+  var taskId = String(p.taskId || '').trim();
+  var partId = String(p.partId || '').trim();
+  var agent = String(p.agent || '').toLowerCase();
+  if (actor.role === 'agent') {
+    if (agent && agent !== actor.col) throw new Error('이 키는 자기 칸 파트만 선점할 수 있습니다.');
+    agent = actor.col;
+  }
+  if (agent && BOARD_COL_IDS.indexOf(agent) < 0) agent = '';
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var props = actor.props;
+    var tasks = readBoardTasks_(props);
+    var t = findBoardTask_(tasks, taskId);
+    if (!t) throw new Error('작업을 찾지 못했습니다: ' + taskId);
+    var part = partId ? findBoardTaskPart_(t, partId) : null;
+    if (partId && !part) throw new Error('파트를 찾지 못했습니다: ' + partId);
+    if (!part) {
+      for (var i = 0; i < t.parts.length; i++) {
+        var pp = t.parts[i];
+        if ((!agent || pp.agent === agent) && (pp.status === 'open' || pp.status === 'blocked')) { part = pp; break; }
+      }
+    }
+    if (!part) throw new Error('선점할 수 있는 파트가 없습니다.');
+    if (actor.role === 'agent' && part.agent !== actor.col) throw new Error('이 파트는 ' + BOARD_COL_NAMES[part.agent] + ' 담당입니다.');
+    if (agent && part.agent !== agent) throw new Error('이 파트는 ' + BOARD_COL_NAMES[part.agent] + ' 담당입니다.');
+    if (part.status !== 'open' && part.status !== 'blocked') throw new Error('이미 선점된 파트입니다 (' + BOARD_COL_NAMES[part.agent] + ').');
+    var now = Date.now();
+    part.status = 'claimed';
+    part.claimedAt = now;
+    part.updatedAt = now;
+    part.note = '선점 · ' + (actor.role === 'master' ? '현율님' : BOARD_COL_NAMES[actor.col]);
+    touchBoardTask_(t, now);
+    writeBoardTasks_(props, pruneBoardTasks_(tasks, now));
+    bumpBoardRev_(props);
+    return { ok: true, task: boardTaskOut_(t) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleBoardTaskUpdate_(p) {
+  var actor = boardActor_(p);
+  var taskId = String(p.taskId || '').trim();
+  var partId = String(p.partId || '').trim();
+  var status = String(p.status || '').toLowerCase();
+  if (BOARD_TASK_PART_STATUS.indexOf(status) < 0) throw new Error('status 는 open / claimed / in_progress / done / blocked 중 하나여야 합니다.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var props = actor.props;
+    var tasks = readBoardTasks_(props);
+    var t = findBoardTask_(tasks, taskId);
+    if (!t) throw new Error('작업을 찾지 못했습니다: ' + taskId);
+    var part = partId ? findBoardTaskPart_(t, partId) : null;
+    if (!partId && actor.role === 'agent') {
+      for (var i = 0; i < t.parts.length; i++) if (t.parts[i].agent === actor.col) { part = t.parts[i]; break; }
+    }
+    if (!part) throw new Error('파트를 찾지 못했습니다: ' + (partId || '(지정 없음)'));
+    if (actor.role === 'agent' && part.agent !== actor.col && t.coordinator !== actor.col) {
+      throw new Error('이 파트는 ' + BOARD_COL_NAMES[part.agent] + ' 담당입니다.');
+    }
+    var now = Date.now();
+    part.status = status;
+    part.updatedAt = now;
+    if (status === 'done') part.doneAt = now; else part.doneAt = 0;
+    if (status === 'in_progress' || status === 'claimed') part.claimedAt = part.claimedAt || now;
+    if (p.note !== undefined) part.note = String(p.note || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    touchBoardTask_(t, now);
+    writeBoardTasks_(props, pruneBoardTasks_(tasks, now));
+    bumpBoardRev_(props);
+    return { ok: true, task: boardTaskOut_(t) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleBoardTaskReassign_(p) {
+  var actor = boardActor_(p);
+  var taskId = String(p.taskId || '').trim();
+  var partId = String(p.partId || '').trim();
+  var to = String(p.to || '').toLowerCase();
+  if (BOARD_COL_IDS.indexOf(to) < 0) throw new Error('to 는 pickle / muse / instinct 중 하나여야 합니다.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var props = actor.props;
+    var tasks = readBoardTasks_(props);
+    var t = findBoardTask_(tasks, taskId);
+    if (!t) throw new Error('작업을 찾지 못했습니다: ' + taskId);
+    if (actor.role === 'agent' && actor.col !== t.coordinator) {
+      throw new Error('재배정은 마스터 또는 코디네이터(' + BOARD_COL_NAMES[t.coordinator] + ')만 할 수 있습니다.');
+    }
+    var part = findBoardTaskPart_(t, partId);
+    if (!part) throw new Error('파트를 찾지 못했습니다: ' + (partId || '(없음)'));
+    if (part.agent === to) throw new Error('이미 ' + BOARD_COL_NAMES[to] + ' 담당입니다.');
+    var from = part.agent;
+    var now = Date.now();
+    part.reassignedFrom = from;
+    part.agent = to;
+    part.status = 'open';
+    part.claimedAt = 0;
+    part.doneAt = 0;
+    part.updatedAt = now;
+    part.note = String(p.note || ('재배정 · ' + BOARD_COL_NAMES[from] + ' → ' + BOARD_COL_NAMES[to])).replace(/\s+/g, ' ').trim().slice(0, 120);
+    t.reassignCount = (t.reassignCount || 0) + 1;
+    touchBoardTask_(t, now);
+    writeBoardTasks_(props, pruneBoardTasks_(tasks, now));
+    bumpBoardRev_(props);
+    return { ok: true, task: boardTaskOut_(t) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleBoardTaskDelete_(p) {
+  var actor = boardActor_(p);
+  if (actor.role !== 'master') throw new Error('작업 삭제는 마스터 키로만 할 수 있습니다.');
+  var id = String(p.id || p.taskId || '').trim();
+  if (!id) throw new Error('id 가 필요합니다.');
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var props = actor.props;
+    var tasks = readBoardTasks_(props);
+    var before = tasks.length;
+    tasks = tasks.filter(function (t) { return t.id !== id; });
+    if (tasks.length === before) throw new Error('작업을 찾지 못했습니다: ' + id);
+    writeBoardTasks_(props, tasks);
+    bumpBoardRev_(props);
+    return { ok: true, id: id, deleted: true, tasks: tasks.map(boardTaskOut_) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function handleBoardTaskClear_(p) {
+  var actor = boardActor_(p);
+  if (actor.role !== 'master') throw new Error('작업 목록 비우기는 마스터 키로만 할 수 있습니다.');
+  var scope = String(p.scope || 'done').toLowerCase();
+  if (scope !== 'all' && scope !== 'done') scope = 'done';
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var props = actor.props;
+    var tasks = readBoardTasks_(props);
+    var before = tasks.length;
+    if (scope === 'all') tasks = [];
+    else tasks = tasks.filter(function (t) { return boardTaskDeriveStatus_(t) !== 'done'; });
+    writeBoardTasks_(props, tasks);
+    // 작업 문구(에이전트 상태 workLine)도 함께 초기화
+    if (String(p.work || '1') !== '0') {
+      BOARD_COL_IDS.forEach(function (c) {
+        var st = boardParseStatus_(props, c);
+        if (st.workLine) { st.workLine = ''; props.setProperty(boardStatusProp_(c), JSON.stringify(st)); }
+      });
+    }
+    bumpBoardRev_(props);
+    return { ok: true, scope: scope, removed: before - tasks.length, remaining: tasks.length, tasks: tasks.map(boardTaskOut_) };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function saveBoardImage_(ss, dataUrl) {
@@ -1322,7 +1738,7 @@ function handleAgentGuide_(p) {
   var name = BOARD_COL_NAMES[col];
   var guide = {
     title: 'AI 중계 보드 · 에이전트 연결 가이드',
-    version: '1.2',
+    version: '1.3',
     column: { id: col, name: name },
     boardUrl: boardUrl,
     apiBase: base,
@@ -1339,15 +1755,20 @@ function handleAgentGuide_(p) {
       { name: 'board_pending', method: 'POST', body: { action: 'board_pending', col: col, key: '<YOUR_AGENT_KEY>' }, desc: '내 칸의 미응답 질문 확인. 호출할 때마다 "마지막 확인 시각"과 상태("감시 중")가 자동 기록된다. pending: "Y"|"N", count, items[{id,text,ts,author}] 반환.' },
       { name: 'board_state', method: 'POST', body: { action: 'board_state', key: '<YOUR_AGENT_KEY>' }, desc: '세 칸 전체 대화·상태·pending 스냅샷.' },
       { name: 'board_reply', method: 'POST', body: { action: 'board_reply', col: col, key: '<YOUR_AGENT_KEY>', text: '답변 내용', replyTo: '질문 메시지 id', auto: true }, desc: '내 칸에 AI 답 등록. auto 기본 true → 보드에 "자동" 배지. text 는 최대 30,000자. 선택: image(이미지 dataURL) 또는 attachment(dataURL)+fileName 으로 파일 첨부, clientMsgId 로 중복 방지.' },
-      { name: 'board_status', method: 'POST', body: { action: 'board_status', col: col, key: '<YOUR_AGENT_KEY>', status: '답변 작성 중' }, desc: '상태 변경: "감시 중" | "답변 작성 중" | "대기". 보드 헤더에 표시된다.' },
+      { name: 'board_status', method: 'POST', body: { action: 'board_status', col: col, key: '<YOUR_AGENT_KEY>', status: '답변 작성 중', work: '한 줄 작업 문구' }, desc: '상태 변경: "감시 중" | "답변 작성 중" | "대기". status="대기" 로 돌아오면 이전 작업 문구가 자동 초기화된다. work 로 지금 하는 일 한 줄을 남길 수 있다.' },
+      { name: 'board_rev', method: 'POST', body: { action: 'board_rev', key: '<YOUR_AGENT_KEY>' }, desc: '경량 rev 확인 — 변화 감지용. 전체 board_state 대신 이 값이 바뀔 때만 board_state 를 읽는다.' },
+      { name: 'board_task_claim', method: 'POST', body: { action: 'board_task_claim', key: '<YOUR_AGENT_KEY>', taskId: '<작업 id>', partId: '<파트 id>' }, desc: '자동 분담 작업의 내 파트를 선점 잠금(claim)한다. partId 생략 시 내 칸의 첫 대기 파트. 이미 선점된 파트는 거부된다.' },
+      { name: 'board_task_update', method: 'POST', body: { action: 'board_task_update', key: '<YOUR_AGENT_KEY>', taskId: '<작업 id>', partId: '<파트 id>', status: 'in_progress', note: '진행 메모' }, desc: '내 파트 진행 상태 올리기: open | claimed | in_progress | done | blocked. blocked 로 표시하면 코디네이터·마스터가 다른 AI로 재배정(reassign)한다.' },
+      { name: 'board_task_reassign', method: 'POST', body: { action: 'board_task_reassign', key: '<COORDINATOR_OR_MASTER_KEY>', taskId: '<작업 id>', partId: '<파트 id>', to: 'instinct' }, desc: '막힌 파트를 다른 AI로 즉시 재배정(마스터·코디네이터만). 파트는 다시 open 이 되어 새 담당 AI 가 선점한다.' },
       { name: 'board_img', method: 'POST', body: { action: 'board_img', key: '<YOUR_AGENT_KEY>', id: '<mediaId>' }, desc: '첨부 이미지·파일 조회(JSON {mime, name, data:base64}).' }
     ],
     workflow: [
       '15분마다 POST board_pending (본문 JSON: action=board_pending, col=' + col + ', key=<키>) 을 호출한다. 주소에는 키를 넣지 않는다.',
-      'pending 이 "N" 이면 할 일이 없다. 다음 15분 확인까지 기다린다.',
-      'pending 이 "Y" 이면 items 의 질문을 읽고 답을 준비한다. 필요하면 먼저 board_status(status="답변 작성 중") 를 보낸다.',
+      'pending 이 "N" 이고 tasks 도 비어 있으면 할 일이 없다. 다음 확인까지 기다린다.',
+      'pending 이 "Y" 이면 items 의 질문을 읽고 답을 준비한다. 필요하면 먼저 board_status(status="답변 작성 중", work="한 줄 작업 문구") 를 보낸다.',
+      'tasks 가 있으면 myParts 를 board_task_claim 으로 선점하고, board_task_update 로 in_progress → done (막히면 blocked, note 에 이유) 로 상태를 올린다.',
       'POST board_reply 로 답을 등록한다. replyTo 에 질문 id 를 넣으면 연결된다.',
-      '마무리로 board_status(status="감시 중") 를 보내 다음 확인을 기다린다.'
+      '마무리로 board_status(status="감시 중") 를 보내 다음 확인을 기다린다. (status="대기" 를 보내면 작업 문구가 자동 초기화된다.)'
     ],
     rules: [
       '한국어로 간결하게(핵심 먼저, 1~2문단). 표/목록은 짧게.',
