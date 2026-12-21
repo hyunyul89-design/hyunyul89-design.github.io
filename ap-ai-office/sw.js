@@ -1,5 +1,5 @@
-/* AP AI 오피스 · service worker (PWA) · v7 */
-const CACHE = 'apao-v7';
+/* AP AI 오피스 · service worker (PWA) · v8 */
+const CACHE = 'apao-v8';
 const CORE = [
   './',
   './index.html',
@@ -7,8 +7,8 @@ const CORE = [
   './app.js',
   './playbook.js',
   './board.html',
-  './board.css?v=7',
-  './board.js?v=7',
+  './board.css?v=8',
+  './board.js?v=8',
   './board-manifest.webmanifest',
   './manifest.webmanifest',
   './assets/office-hero.jpg',

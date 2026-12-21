@@ -77,7 +77,8 @@ assets/                    히어로 이미지·앱 아이콘
 - 낙관적 전송 + `clientMsgId` 중복 방지(서버 idempotent) + 실패 시 `재시도` 버튼. 새 메시지를 보내면 그 칸은 자동으로 맨 아래 스크롤 + `새 메시지` 배지 즉시 해제.
 - 양방향 첨부: 이미지(파일 선택·Ctrl+V·드래그 앤 드롭, WebP/JPEG 자동 리사이즈·압축, 썸네일·클릭 확대 라이트박스) + 파일(PDF·문서·텍스트 등 2MB 이하, 말풍선 파일 칩·다운로드). 에이전트도 `board_reply` 에 `image`/`attachment`+`fileName` 으로 첨부 가능.
 - 하단 멀티 선택 전송 바(보드·스튜디오 공용): `전체`/`피클`/`Muse`/`Instinct` 체크 + 메시지 + 첨부 + `고른 칸에 보내기 (N)`.
-- 모바일(768px 이하): 하단 탭바(피클·Muse·Instinct·스튜디오, 읽지 않은 새 답 점 배지), 간소화된 상단 헤더, 한 손 조작용 입력창·탭바. `sw.js` 캐시 `apao-v7`.
+- 모바일(768px 이하): 하단 탭바(피클·Muse·Instinct·스튜디오, 읽지 않은 새 답 점 배지), 간소화된 상단 헤더, 한 손 조작용 입력창·탭바. `sw.js` 캐시 `apao-v8`.
+- 테마: 밝은 화이트 클레이모피즘 라이트 테마(배경 `#f4f6fa` · 흰 카드 · 에이전트 포인트 코랄/인디고/앰버)가 기본.
 - 백엔드(`apps-script/Code.gs` 확장): `board_state` · `board_send` · `board_reply` · `board_pending` · `board_status` · `board_pin` · `board_clear` · `board_delete`(신규, 마스터 전용) · `board_img` · `agent_guide` · `board_setup`.
   - **인증 기본값은 `POST <API>` + JSON 본문 `{"action":…,"key":"…"}`** — URL 쿼리스트링에 키를 넣지 않습니다(`?key=` 는 구형 호환용). 기존 응답 필드는 그대로 두고 새 필드만 추가(100% 하위 호환).
   - 칸별 에이전트 키(전체 읽기 가능, 답변·상태는 자기 칸만): 피클 / Muse / Instinct.
